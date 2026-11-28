@@ -41,8 +41,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("internal/types/errors")
 	// OID encoding and self-signed certificate tests fail.
 	r.skipPackage("crypto/x509")
-	// Reader and writer flattening and exhausted-reader finalizer checks fail.
-	r.skipPackage("io")
+	if wasi {
+		r.skipTest("io", `^(TestMultiReaderFlatten|TestMultiWriterSingleChainFlatten|TestMultiReaderFreesExhaustedReaders|TestMultiWriter_WriteStringSingleAlloc|TestPipeAllocations)$`)
+	} else {
+		r.skipPackage("io")
+	}
 	// The logging tests check the caller's file and line.
 	r.skipPackage("log")
 	r.skipPackage("log/slog")
@@ -57,16 +60,28 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("embed")
 	// BoringCrypto's cache tests reference the missing registerCache symbol.
 	r.skipPackage("crypto/internal/boring/...")
-	// Instrumented subprocess tests time out.
-	r.skipPackage("internal/coverage/...")
+	if !linux {
+		r.skipPackage("internal/coverage/cfile")
+		r.skipPackage("internal/coverage/pods")
+		r.skipPackage("internal/coverage/test")
+	}
+	if !linux && !wasi {
+		r.skipPackage("internal/coverage/cformat")
+		r.skipPackage("internal/coverage/cmerge")
+		r.skipPackage("internal/coverage/slicereader")
+		r.skipPackage("internal/coverage/slicewriter")
+	}
 	// The cgroup tests need stock runtime throw and Linux Syscall6 symbols.
 	r.skipPackage("internal/cgrouptest")
 	r.skipPackage("internal/runtime/cgroup")
 	// The CPU and GC scan tests need Go's x86 CPU assembly.
 	r.skipPackage("internal/cpu")
 	r.skipPackage("internal/runtime/gc/scan")
-	// The metrics and bisect subprocess checks fail on Linux.
-	r.skipPackage("internal/godebug")
+	if linux {
+		r.skipTest("internal/godebug", `^Test(Metrics|CmdBisect|BisectTestCase)$`)
+	} else {
+		r.skipPackage("internal/godebug")
+	}
 	// The polling tests reach an unimplemented semacquire path.
 	r.skipPackage("internal/poll")
 	// The stock runtime tests need Go's atomic entry points and internal ABI types.
@@ -79,8 +94,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("internal/runtime/cgobench")
 	// The Wasm interop test uses integer constants too large for TinyGo's int.
 	r.skipPackage("syscall/js")
-	// The strconv tests pull in crypto/ecdsa, which fails to import cryptobyte.
-	r.skipPackage("internal/strconv")
 	if !linux {
 		r.skipPackage("internal/trace")
 		r.skipPackage("internal/trace/testtrace")
@@ -89,8 +102,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("internal/trace/internal/tracev1")
 		r.skipPackage("internal/trace/tracev2")
 	}
-	// TestAlloc exceeds the decompressor's allocation budget.
-	r.skipPackage("internal/zstd")
 
 	if !linux {
 		r.skipPackage("net/rpc/jsonrpc")
@@ -120,27 +131,16 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("crypto/internal/fips140/mldsa")
 		r.skipPackage("crypto/internal/fips140only")
 	}
-	r.skipPackage("encoding/json/internal/jsonflags")
-	r.skipPackage("encoding/json/internal/jsonopts")
-	r.skipPackage("encoding/json/internal/jsonwire")
-	r.skipPackage("internal/buildcfg")
-	r.skipPackage("internal/chacha8rand")
-	r.skipPackage("internal/dag")
-	r.skipPackage("internal/diff")
-	r.skipPackage("internal/godebugs")
-	r.skipPackage("internal/gover")
 	if baremetal {
 		r.skipPackage("internal/nettest")
 	}
-	r.skipPackage("internal/pkgbits")
-	r.skipPackage("internal/platform")
-	r.skipPackage("internal/runtime/math")
-	r.skipPackage("internal/saferio")
-	r.skipPackage("internal/singleflight")
+	if !linux {
+		r.skipPackage("internal/platform")
+	}
 	if !linux && !darwin {
 		r.skipPackage("internal/syscall/unix")
 	}
-	if !hosted {
+	if !hosted && !wasi {
 		r.skipPackage("internal/testenv")
 	}
 	if !linux && !darwin && !wasi {
@@ -149,7 +149,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if (!hosted && !wasi) || (hostOS == "windows" && wasi) {
 		r.skipPackage("internal/copyright")
 	}
-	r.skipPackage("internal/unsafeheader")
 	r.skipPackage("internal/runtime/wasitest")
 	r.skipPackage("internal/routebsd")
 	r.skipPackage("internal/syscall/windows")
@@ -161,8 +160,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if !linux {
 		r.skipPackage("net/internal/socktest")
 	}
-	if baremetal || (wasm && !wasi) {
-		r.skipPackage("embed/internal/embedtest")
+	if baremetal || browser {
+		r.skipTest("embed/internal/embedtest", `TestXGlobal`)
 	}
 	if baremetal && !qemu {
 		r.skipPackage("expvar")
@@ -171,7 +170,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// Linux and macOS coverage
 	if !linux && !darwin {
 		if !windows {
-			r.skipPackage("crypto/subtle")
 			r.skipPackage("encoding/json/jsontext")
 			r.skipPackage("encoding/json/v2")
 			r.skipPackage("encoding/xml")
@@ -181,15 +179,13 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			if !browser {
 				r.skipPackage("crypto/cipher")
 				r.skipPackage("crypto/sha3")
+				r.skipPackage("crypto/subtle")
 			}
-		}
-		if !windows && !wasip2 {
-			r.skipPackage("crypto/ecdh")
-			r.skipPackage("math/big")
 		}
 		if !windows && !wasi {
 			r.skipPackage("archive/tar")
 			r.skipPackage("compress/gzip")
+			r.skipPackage("crypto/ecdh")
 			r.skipPackage("crypto/ed25519")
 			r.skipPackage("crypto/hpke")
 			r.skipPackage("crypto/rsa")
@@ -197,6 +193,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			r.skipPackage("debug/pe")
 			r.skipPackage("encoding/gob")
 			r.skipPackage("go/printer")
+			r.skipPackage("math/big")
 			r.skipPackage("uuid")
 			if !browser {
 				r.skipPackage("crypto/aes")
@@ -218,52 +215,41 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		if !wasi && !browser && !qemu {
 			r.skipPackage("os/user")
 		}
-		if !browser {
+		if !hosted && !wasi && !browser {
 			r.skipPackage("image/gif")
 			r.skipPackage("image/jpeg")
 			r.skipPackage("image/png")
 			r.skipPackage("regexp")
 		}
-		if !browser && !qemu {
+		if !hosted && !wasi && !browser && !qemu {
 			r.skipPackage("flag")
 			r.skipPackage("fmt")
 		}
-		if !browser && !qemu {
+		if !hosted && !wasi && !browser && !qemu {
 			r.skipPackage("slices")
 			r.skipPackage("strings")
 		}
-		r.skipPackage("context")
 		r.skipPackage("crypto/mldsa")
 		if !wasi {
 			r.skipPackage("debug/dwarf")
 		}
-		if !windows {
+		if !windows && !wasi {
 			r.skipPackage("debug/elf")
 		}
 		if windows {
 			r.skipPackage("debug/pe")
 		}
-		r.skipPackage("debug/gosym")
-		r.skipPackage("go/constant")
-		r.skipPackage("go/doc")
-		r.skipPackage("go/doc/comment")
 		r.skipPackage("go/parser")
-		r.skipPackage("image/color")
-		r.skipPackage("image/draw")
-		r.skipPackage("iter")
-		r.skipPackage("math/bits")
-		r.skipPackage("mime/quotedprintable")
 		r.skipPackage("net")
 		if !wasm {
 			r.skipPackage("net/netip")
 			r.skipPackage("net/textproto")
 		}
 		r.skipPackage("path/filepath")
-		r.skipPackage("sort")
 
-		// Windows File.ReadAt is a stub.
-		r.skipPackage("archive/zip")
 		if !wasi {
+			// Windows File.ReadAt is a stub.
+			r.skipPackage("archive/zip")
 			r.skipPackage("debug/plan9obj")
 		}
 		r.skipPackage("time") // Takes more than 25 minutes on Windows.
@@ -273,15 +259,30 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("debug/elf")
 		r.skipPackage("mime/multipart") // File.ReadAt is a stub.
 	}
-	if !hosted {
+	if !hosted && !wasi {
 		r.skipPackage("mime/multipart")
+	}
+
+	if windows || wasi {
+		r.skipTest("flag", `^TestExitCode$`)
+	}
+	if windows && hasTag("scheduler.tasks") {
+		r.skipTest("context", `^TestContextErrDoneRace$`)
+	}
+	if baremetal {
+		r.skipTest("image/draw", `TestPaletted`)
+	} else if browser {
+		r.skipTest("image/draw", `^TestPaletted$`)
+	}
+	if wasi {
+		r.skipTest("fmt", `^TestScanInts$`)
+		r.skipTest("regexp", `^TestOnePassCutoff$`)
+		r.skipTest("image/png", `^TestDimensionOverflow$`)
 	}
 
 	if wasip2 {
 		r.skipTest("archive/tar", `^TestFileInfoHeaderSymlink$`)
-		// TempDir cleanup fails even when the linker tests skip themselves.
-		r.skipTest("crypto/ecdh", `^TestLinker$`)
-		r.skipTest("math/big", `^TestLinkerGC$`)
+		r.skipTest("debug/elf", `^TestNoSectionOverlaps$`)
 	}
 	if windows || wasip2 {
 		r.skipTest("math/rand", `^TestDefaultRace$`)
@@ -299,16 +300,19 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 
 	// Hosted coverage
 	if !hosted {
-		r.skipPackage("compress/flate")
 		r.skipPackage("encoding/json")
 		r.skipPackage("internal/synctest")
-		r.skipPackage("io/fs")
-		r.skipPackage("io/ioutil")
-		r.skipPackage("testing/fstest")
 		r.skipPackage("testing/synctest")
 	}
 	if !hosted && !wasi {
+		r.skipPackage("io/fs")
+		r.skipPackage("io/ioutil")
+		r.skipPackage("testing/fstest")
 		r.skipPackage("mime")
+	}
+	if wasip2 {
+		r.skipTest("io/ioutil", `^TestReadOnlyWriteFile$`)
+		r.skipTest("testing/fstest", `^TestSymlink$`)
 	}
 
 	// ARM64 DIT tests need Go assembly for internal/runtime/sys.DITEnabled.
@@ -322,13 +326,18 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 
 	// These suites exercise a filesystem or read fixtures from disk.
 	if baremetal || (wasm && !wasi) {
+		r.skipPackage("compress/flate")
 		r.skipPackage("compress/lzw")
 		r.skipPackage("compress/zlib")
 		r.skipPackage("crypto/ecdsa")
+		r.skipPackage("debug/gosym")
 		r.skipPackage("debug/macho")
+		r.skipPackage("go/doc")
+		r.skipPackage("go/doc/comment")
 		r.skipPackage("go/format")
 		r.skipPackage("html/template")
 		r.skipPackage("image")
+		r.skipPackage("internal/diff")
 		r.skipPackage("os")
 		r.skipPackage("testing")
 		r.skipPackage("text/template")
@@ -364,6 +373,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if opts.mode != modeFull || opts.bench {
 		r.skipPackage("internal/synctest")
 		r.skipPackage("testing/synctest")
+	}
+	if opts.bench || (opts.mode != modeFull && !wasi) {
 		r.skipPackage("io/fs")
 	}
 	if !opts.bench && (wasip1 || (wasip2 && opts.mode == modeFast)) {
@@ -379,10 +390,13 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		}
 	}
 
-	if opts.mode == modeFull && !opts.bench {
+	if (opts.mode == modeFull || wasi) && !opts.bench {
 		r.short("archive/zip")
 	}
 	if !opts.bench {
+		if wasi {
+			r.short("compress/flate")
+		}
 		r.short("crypto/dsa")
 		r.short("crypto/mldsa")
 		r.short("crypto/rsa")
@@ -415,6 +429,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	} else {
 		r.stackSizeMB("io/fs", 6)
 	}
+	if wasi {
+		// The deep glob test exhausts the Wasm stack.
+		r.skipTest("io/fs", `^TestCVE202230630$`)
+	}
 	r.stackSizeMB("path/filepath", 4)
 	r.stackSizeMB("regexp", 1)
 	r.stackSizeMB("testing/quick", 1)
@@ -435,14 +453,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipTest("encoding/json/jsontext", `^TestTokenStringAllocations$`)
 	r.skipTest("math/big", `^TestNewIntAllocs$`)
 	r.skipTest("mime", `^TestLookupMallocs$`)
-	if opts.mode == modeFull || wasm {
+	if opts.mode == modeFull || opts.mode == modeFast || wasm {
 		r.skipTest("net/netip", `^TestAddrStringAllocs$|^TestNoAllocs$/^(Addr.IsGlobalUnicast|Addr.IsInterfaceLocalMulticast|Addr.IsLinkLocalMulticast|Addr.IsLinkLocalUnicast|Addr.IsPrivate)$|^TestNoAllocs$/^Addr\.Zone$/^6zone$`)
 	}
 	if !baremetal {
 		r.skipTest("reflect", `^TestMapIterSet$`)
 	}
-	r.skipTest("sort", `^TestSearchWrappersDontAlloc$`)
 	if !baremetal {
+		r.skipTest("sort", `^TestSearchWrappersDontAlloc$`)
 		r.skipTest("strconv", `^(TestCountMallocs|TestAllocationsFromBytes)$`)
 	}
 	if !baremetal {
@@ -452,6 +470,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// The same allocation checks on bare metal use substring matches.
 	if baremetal {
 		r.skipTest("reflect", `TestMapIterSet`)
+		r.skipTest("sort", `TestSearchWrappersDontAlloc`)
 		r.skipTest("strconv", `TestCountMallocs|TestAllocationsFromBytes`)
 		r.skipTest("unicode/utf16", `TestAllocationsDecode`)
 	}
@@ -463,6 +482,19 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTest("fmt", `^TestCountMallocs$`)
 		r.skipTest("slices", `^(TestGrow|TestInsert|TestConcat)$`)
 		r.skipTest("strings", `^(TestBuilderAllocs|TestBuilderGrow|TestBuilderGrowSizeclasses|TestIndexRune|TestReplace)$`)
+	}
+
+	if baremetal {
+		// TestLarge also matches TestLargeXXHash.
+		r.skipTest("internal/zstd", `TestAlloc|TestLarge|TestFileSamples`)
+	} else {
+		r.skipTest("internal/zstd", `^TestAlloc$`)
+		if !linux {
+			r.skipTest("internal/zstd", `^TestLarge$`)
+		}
+		if browser {
+			r.skipTest("internal/zstd", `^(TestFileSamples|TestLargeXXHash)$`)
+		}
 	}
 
 	// TestPureGoTag calls go/build, which rejects runtime.Compiler == "tinygo".
@@ -497,7 +529,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if darwin {
 		r.skipTest("flag", `^TestExitCode$`)
 		r.skipTest("math/rand", `^TestDefaultRace$`)
-		// Timer stress tests can exhaust macOS threads.
+		// Timer and goroutine stress tests can exhaust macOS threads.
+		r.skipTest("internal/singleflight", `^TestDoAndForgetUnsharedRace$`)
 		r.skipTest("time", `^(TestStopResult|TestResetResult|TestLongAdjustTimers)$|^TestZeroTimer$/^impl=(func|cache)$`)
 	}
 	// This test can exhaust Boehm's mark stack or Darwin's thread limit.
@@ -526,10 +559,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// The Windows host volume mounted as the WASI root lacks /dev/null.
 	if hostOS == "windows" && (wasip1 || wasip2) {
 		r.skipTest("html/template", `^TestEmptyTemplateHTML$`)
-	}
-	// TestWalkDir needs File.Chdir, a stub in src/os/file_windows.go.
-	if windows {
-		r.skipTest("io/fs", `^TestWalkDir$`)
 	}
 
 	return r
