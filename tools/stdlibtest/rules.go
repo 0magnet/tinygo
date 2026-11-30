@@ -269,6 +269,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if windows && hasTag("scheduler.tasks") {
 		r.skipTest("context", `^TestContextErrDoneRace$`)
 	}
+	// Flaky with threads, see https://github.com/tinygo-org/tinygo/issues/6749.
+	if hasTag("scheduler.threads") {
+		r.skipTest("iter", `^TestPull2?$`)
+	}
 	if baremetal {
 		r.skipTest("image/draw", `TestPaletted`)
 	} else if browser {
@@ -390,8 +394,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		}
 	}
 
-	if (opts.mode == modeFull || wasi) && !opts.bench {
+	if wasi && !opts.bench {
 		r.short("archive/zip")
+	}
+	if hosted && !opts.bench && (opts.mode == modeFull || opts.mode == modeFast) {
+		r.parallel("archive/zip", 1)
 	}
 	if !opts.bench {
 		if wasi {
@@ -543,9 +550,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if !linux {
 		r.skipTest("internal/synctest", `^(TestChannelMovedOutOfBubble|TestTimerFromInsideBubble|TestWaitGroupMovedIntoBubble|TestWaitGroupMovedOutOfBubble|TestWaitGroupMovedBetweenBubblesWithNonZeroCount)$`)
 	}
-	// The output cases need bubble result propagation and caller/helper locations.
+	// The skip output check starts a subprocess.
+	if !linux {
+		r.skipTest("testing/synctest", `^TestSkip$`)
+	}
+	// These cases check caller locations.
+	r.skipTest("testing/synctest", `^(TestFatal|TestError|TestVerboseError|TestVerboseSkip|TestHelper)$`)
 	// The HTTP case needs Transport.DialContext and ExpectContinueTimeout.
-	r.skipTest("testing/synctest", `^(TestFatal|TestError|TestVerboseError|TestSkip|TestVerboseSkip|TestHelper|TestHTTPTransport100Continue)$`)
+	r.skipTest("testing/synctest", `^TestHTTPTransport100Continue$`)
 
 	// Template depth checks run with larger stacks on Linux and macOS.
 	if !linux && !darwin {

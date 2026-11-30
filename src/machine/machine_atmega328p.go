@@ -9,20 +9,10 @@ import (
 
 const irq_USART0_RX = avr.IRQ_USART_RX
 
-// I2C0 is the only I2C interface on most AVRs.
-var I2C0 = &I2C{
-	srReg: avr.TWSR,
-	brReg: avr.TWBR,
-	crReg: avr.TWCR,
-	drReg: avr.TWDR,
-	srPS0: avr.TWSR_TWPS0,
-	srPS1: avr.TWSR_TWPS1,
-	crEN:  avr.TWCR_TWEN,
-	crINT: avr.TWCR_TWINT,
-	crSTO: avr.TWCR_TWSTO,
-	crEA:  avr.TWCR_TWEA,
-	crSTA: avr.TWCR_TWSTA,
-}
+const (
+	twi0SDA = PC4
+	twi0SCL = PC5
+)
 
 // SPI configuration
 var SPI0 = &SPI{

@@ -23,6 +23,26 @@ type I2C struct {
 	crSTO byte
 	crEA  byte
 	crSTA byte
+
+	sda Pin
+	scl Pin
+}
+
+// I2C0 is the TWI peripheral. The atmega328pb also has I2C1.
+var I2C0 = &I2C{
+	srReg: avr.TWSR,
+	brReg: avr.TWBR,
+	crReg: avr.TWCR,
+	drReg: avr.TWDR,
+	srPS0: avr.TWSR_TWPS0,
+	srPS1: avr.TWSR_TWPS1,
+	crEN:  avr.TWCR_TWEN,
+	crINT: avr.TWCR_TWINT,
+	crSTO: avr.TWCR_TWSTO,
+	crEA:  avr.TWCR_TWEA,
+	crSTA: avr.TWCR_TWSTA,
+	sda:   twi0SDA,
+	scl:   twi0SCL,
 }
 
 // I2CConfig is used to store config info for I2C.
@@ -38,7 +58,8 @@ func (i2c *I2C) Configure(config I2CConfig) error {
 	}
 
 	// Activate internal pullups for twi.
-	avr.PORTC.SetBits((avr.DIDR0_ADC4D | avr.DIDR0_ADC5D))
+	i2c.sda.Configure(PinConfig{Mode: PinInputPullup})
+	i2c.scl.Configure(PinConfig{Mode: PinInputPullup})
 
 	return i2c.SetBaudRate(config.Frequency)
 }
@@ -69,8 +90,9 @@ const (
 // Tx does a single I2C transaction at the specified address.
 // It clocks out the given address, writes the bytes in w, reads back len(r)
 // bytes and stores them in r, and generates a stop condition on the bus.
+// If w and r are both empty, it only sends the address to probe for an ACK.
 func (i2c *I2C) Tx(addr uint16, w, r []byte) error {
-	if len(w) != 0 {
+	if len(w) != 0 || len(r) == 0 {
 		if err := i2c.start(uint8(addr), true); err != nil { // start transmission for writing
 			i2c.stop()
 			return err
@@ -88,13 +110,10 @@ func (i2c *I2C) Tx(addr uint16, w, r []byte) error {
 			return err
 		}
 		for i := range r { // read each char
-			r[i] = i2c.readByte()
+			r[i] = i2c.readByte(i < len(r)-1)
 		}
 	}
-	if len(w) != 0 || len(r) != 0 {
-		// Stop the transmission after it has been started.
-		i2c.stop()
-	}
+	i2c.stop()
 	return nil
 }
 
@@ -133,7 +152,7 @@ func (i2c *I2C) stop() {
 	i2c.crReg.Set(i2c.crEN | i2c.crINT | i2c.crSTO)
 
 	// Wait for stop condition to be executed on bus.
-	for !i2c.crReg.HasBits(i2c.crSTO) {
+	for i2c.crReg.HasBits(i2c.crSTO) {
 	}
 }
 
@@ -155,9 +174,14 @@ func (i2c *I2C) writeByte(data byte) error {
 }
 
 // readByte reads a single byte from the I2C bus.
-func (i2c *I2C) readByte() byte {
+// Per I2C spec UM10204 section 3.1.6, the last byte must be NACKed.
+func (i2c *I2C) readByte(ack bool) byte {
 	// Clear TWI interrupt flag and enable TWI.
-	i2c.crReg.Set(i2c.crEN | i2c.crINT | i2c.crEA)
+	cr := i2c.crEN | i2c.crINT
+	if ack {
+		cr |= i2c.crEA
+	}
+	i2c.crReg.Set(cr)
 
 	// Wait till read request is transmitted.
 	for !i2c.crReg.HasBits(i2c.crINT) {
@@ -343,7 +367,7 @@ func (s *SPI) Configure(config SPIConfig) error {
 	case Mode1:
 		s.spcr.SetBits(s.spcrCPHA)
 	case Mode2:
-		s.spcr.SetBits(s.spcrCPHA)
+		s.spcr.SetBits(s.spcrCPOL)
 	case Mode3:
 		s.spcr.SetBits(s.spcrCPHA | s.spcrCPOL)
 	default: // default is mode 0
