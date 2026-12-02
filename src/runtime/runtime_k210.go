@@ -8,7 +8,6 @@ package runtime
 import (
 	"device/kendryte"
 	"device/riscv"
-	"machine"
 	"runtime/interrupt"
 	"runtime/volatile"
 	"unsafe"
@@ -112,10 +111,24 @@ func initPeripherals() {
 	// Enable FPIOA peripheral.
 	kendryte.SYSCTL.CLK_EN_PERI.SetBits(kendryte.SYSCTL_CLK_EN_PERI_FPIOA_CLK_EN)
 
-	machine.InitSerial()
+	initStdio()
 }
 
 var timerWakeup volatile.Register8
+
+// ticksToNanoseconds converts CPU ticks to nanoseconds.
+func ticksToNanoseconds(ticks timeUnit) int64 {
+	// The following calculation is actually the following, but with both sides
+	// reduced to reduce the risk of overflow:
+	//     ticks * 1e9 / (390000000 / 50)
+	// 50 is the CLINT divider and 390000000 is the CPU frequency.
+	return int64(ticks) * 5000 / 39
+}
+
+// nanosecondsToTicks converts nanoseconds to CPU ticks.
+func nanosecondsToTicks(ns int64) timeUnit {
+	return timeUnit(ns * 39 / 5000)
+}
 
 func ticks() timeUnit {
 	highBits := uint32(kendryte.CLINT.MTIME.Get() >> 32)
@@ -157,4 +170,15 @@ func handleException(code uint64) {
 	print(riscv.MEPC.Get())
 	println()
 	abort()
+}
+
+func exit(code int) {
+	abort()
+}
+
+func abort() {
+	// lock up forever
+	for {
+		riscv.Asm("wfi")
+	}
 }

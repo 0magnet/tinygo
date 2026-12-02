@@ -54,7 +54,8 @@ func preinit() {
 }
 
 func initHardware() {
-	initUART()
+	initUSB()
+	initStdio()
 	initMonotonicTimer()
 	nextTimerRecalibrate = ticks() + timerRecalibrateInterval
 

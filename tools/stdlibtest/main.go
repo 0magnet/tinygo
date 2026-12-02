@@ -19,11 +19,12 @@ import (
 )
 
 type ruleSet struct {
-	packages map[string]*packagePlan
-	subtrees []subtreeRule
-	allow    []allowRule
-	includes []string
-	err      error
+	baremetal bool
+	packages  map[string]*packagePlan
+	subtrees  []subtreeRule
+	allow     []allowRule
+	includes  []string
+	err       error
 }
 
 type subtreeRule struct {
@@ -109,6 +110,30 @@ func (r *ruleSet) skipTest(pkg, pattern string) {
 	p.skips = append(p.skips, pattern)
 }
 
+func (r *ruleSet) skipTests(pkg string, names ...string) {
+	line := ruleLine()
+	if len(names) == 0 {
+		r.fail(line, "expected at least one test name")
+		return
+	}
+	for _, name := range names {
+		if name == "" || regexp.QuoteMeta(name) != name || strings.ContainsAny(name, " \t\r\n/") {
+			r.fail(line, "invalid test name %q", name)
+			return
+		}
+	}
+	p := r.packageRule(pkg, line)
+	if r.baremetal {
+		p.skips = append(p.skips, strings.Join(names, "|"))
+		return
+	}
+	if len(names) == 1 {
+		p.skips = append(p.skips, "^"+names[0]+"$")
+		return
+	}
+	p.skips = append(p.skips, "^("+strings.Join(names, "|")+")$")
+}
+
 func (r *ruleSet) runTest(pkg, pattern string) {
 	line := ruleLine()
 	p := r.packageRule(pkg, line)
@@ -135,6 +160,18 @@ func (r *ruleSet) short(pkg string) {
 	r.packageRule(pkg, ruleLine()).short = true
 }
 
+func (r *ruleSet) parallel(pkg string, count int) {
+	line := ruleLine()
+	p := r.packageRule(pkg, line)
+	if count < 1 {
+		r.fail(line, "%s has invalid test parallelism %d", pkg, count)
+	}
+	if p.parallel != 0 && p.parallel != count {
+		r.fail(line, "%s has conflicting test parallelism %d and %d", pkg, p.parallel, count)
+	}
+	p.parallel = count
+}
+
 func (r ruleSet) planPackage(name string) packagePlan {
 	p := packagePlan{name: name}
 	if configured := r.packages[name]; configured != nil {
@@ -158,13 +195,14 @@ func (r ruleSet) planPackage(name string) packagePlan {
 }
 
 type packagePlan struct {
-	name    string
-	skipped bool
-	stackMB int
-	short   bool
-	skips   []string
-	run     string
-	lines   []int
+	name     string
+	skipped  bool
+	stackMB  int
+	parallel int
+	short    bool
+	skips    []string
+	run      string
+	lines    []int
 }
 
 func (p packagePlan) flags() []string {
@@ -174,6 +212,9 @@ func (p packagePlan) flags() []string {
 	}
 	if p.stackMB != 0 {
 		flags = append(flags, fmt.Sprintf("-stack-size=%dMB", p.stackMB))
+	}
+	if p.parallel != 0 {
+		flags = append(flags, fmt.Sprintf("-parallel=%d", p.parallel))
 	}
 	if len(p.skips) != 0 {
 		flags = append(flags, "-skip="+strings.Join(p.skips, "|"))

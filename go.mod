@@ -6,6 +6,7 @@ require (
 	github.com/aykevl/go-wasm v0.0.2-0.20250317121156-42b86c494139
 	github.com/blakesmith/ar v0.0.0-20190502131153-809d4375e1fb
 	github.com/gofrs/flock v0.13.1
+	github.com/google/pprof v0.0.0-20261026192309-dbd0ed30aa88
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
 	github.com/inhies/go-bytesize v0.0.0-20220417184213-4913239db9cf
 	github.com/marcinbor85/gohex v0.1.0
@@ -15,6 +16,7 @@ require (
 	github.com/tetratelabs/wazero v1.12.0
 	go.bug.st/serial v1.8.0
 	golang.org/x/mod v0.42.0
+	golang.org/x/net v0.61.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/tools v0.52.0
 	gopkg.in/yaml.v2 v2.4.0
@@ -43,7 +45,6 @@ require (
 	github.com/urfave/cli/v3 v3.14.0 // indirect
 	go.bytecodealliance.org v0.7.0 // indirect
 	go.bytecodealliance.org/cm v0.3.0 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261009151841-97e8ea77aa2a // indirect
 	golang.org/x/text v0.43.0 // indirect

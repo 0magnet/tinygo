@@ -45,7 +45,6 @@ jobs:
         run: |
           # Keep the actions available after checking out the base commit.
           cp -r .github/actions/setup-llvm .github/actions/setup-llvm-base
-          cp -r .github/actions/gen-device .github/actions/gen-device-base
           cp -r .github/actions/submodules .github/actions/submodules-base
           echo "base_sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
           echo "llvm_version=$(cat llvm-version.txt)" >> "$GITHUB_OUTPUT"
@@ -58,6 +57,7 @@ jobs:
           set -o pipefail
           export PATH="$PWD/build:$PATH"
           (cd drivers; make smoke-test | tee sizes-pr.txt)
+          make sizediff TINYGO=tinygo | tee -a drivers/sizes-pr.txt
 
       # Compute sizes for the dev branch
       - name: Restore dev sizes
@@ -82,7 +82,7 @@ jobs:
           echo "GOCACHE=$GOCACHE" >> "$GITHUB_ENV"
           echo "XDG_CACHE_HOME=$XDG_CACHE_HOME" >> "$GITHUB_ENV"
           echo "llvm_version=$(cat llvm-version.txt)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/gen-device-base
+      - uses: ./.github/actions/gen-device
         if: steps.base-cache.outputs.cache-hit != 'true'
       - name: Remove LLVM build for the PR branch
         if: steps.base-cache.outputs.cache-hit != 'true' && steps.pr.outputs.llvm_version != steps.dev.outputs.llvm_version
@@ -101,23 +101,27 @@ jobs:
           set -o pipefail
           export PATH="$PWD/build:$PATH"
           (cd drivers; make smoke-test | tee sizes-dev.txt)
+          make sizediff TINYGO=tinygo | tee -a drivers/sizes-dev.txt
 
       # Create comment
       # TODO: add a summary, something like:
       #  - overall size difference (percent)
       #  - number of binaries that grew / shrank / remained the same
-      #  - don't show the full diff when no binaries changed
       - name: Calculate size diff
         run: |
           set -o pipefail
           ./tools/sizediff drivers/sizes-dev.txt drivers/sizes-pr.txt | tee sizediff.txt
       - name: Create comment
         run: |
-          echo "Size difference with the dev branch:" > comment.txt
-          echo "<details><summary>Binary size difference</summary>" >> comment.txt
-          echo "<pre>" >> comment.txt
-          cat sizediff.txt >> comment.txt
-          echo "</pre></details>" >> comment.txt
+          if [ "$(wc -l < sizediff.txt)" -le 1 ]; then
+            cat sizediff.txt > comment.txt
+          else
+            echo "Size difference with the dev branch:" > comment.txt
+            echo "<details><summary>Binary size difference</summary>" >> comment.txt
+            echo "<pre>" >> comment.txt
+            cat sizediff.txt >> comment.txt
+            echo "</pre></details>" >> comment.txt
+          fi
       - name: Comment contents
         run: |
           cat comment.txt

@@ -2597,14 +2597,15 @@ func (b *builder) createFunctionCall(instr *ssa.CallCommon) (llvm.Value, error) 
 			if val, ok, err := b.createVolatileCall(instr, name); ok {
 				return val, err
 			}
+		case strings.HasPrefix(name, "syscall.rawSyscallNoError") || strings.HasPrefix(name, "golang.org/x/sys/unix.RawSyscallNoError"):
+			// Must come before the RawSyscall prefix match below.
+			return b.createRawSyscallNoError(instr)
 		case (strings.HasPrefix(name, "syscall.Syscall") || strings.HasPrefix(name, "syscall.RawSyscall") || strings.HasPrefix(name, "golang.org/x/sys/unix.Syscall") || strings.HasPrefix(name, "golang.org/x/sys/unix.RawSyscall")) && name != "syscall.SyscallN":
 			return b.createSyscall(instr)
 		case name == "syscall.syscalln":
 			if b.GOOS == "windows" {
 				return b.createSyscalln(instr)
 			}
-		case strings.HasPrefix(name, "syscall.rawSyscallNoError") || strings.HasPrefix(name, "golang.org/x/sys/unix.RawSyscallNoError"):
-			return b.createRawSyscallNoError(instr)
 		case (name == "syscall.socketcall" || name == "syscall.rawsocketcall" || name == "golang.org/x/sys/unix.socketcall" || name == "golang.org/x/sys/unix.rawsocketcall") && b.GOOS == "linux" && b.GOARCH == "386":
 			return b.createSocketcall(instr)
 		case name == "runtime.supportsRecover":

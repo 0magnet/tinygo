@@ -11,6 +11,15 @@ import (
 const irq_USART0_RX = avr.IRQ_USART0_RX
 const irq_USART1_RX = avr.IRQ_USART1_RX
 
+const (
+	twi0SDA = PC4
+	twi0SCL = PC5
+	spi0SCK = PB5
+	spi0SDO = PB3
+	spi0SDI = PB4
+	spi0CS  = PB2
+)
+
 var (
 	UART1  = &_UART1
 	_UART1 = UART{
@@ -30,21 +39,6 @@ func init() {
 	interrupt.New(irq_USART1_RX, _UART1.handleInterrupt)
 }
 
-// I2C0 is the only I2C interface on most AVRs.
-var I2C0 = &I2C{
-	srReg: avr.TWSR0,
-	brReg: avr.TWBR0,
-	crReg: avr.TWCR0,
-	drReg: avr.TWDR0,
-	srPS0: avr.TWSR0_TWPS0,
-	srPS1: avr.TWSR0_TWPS1,
-	crEN:  avr.TWCR0_TWEN,
-	crINT: avr.TWCR0_TWINT,
-	crSTO: avr.TWCR0_TWSTO,
-	crEA:  avr.TWCR0_TWEA,
-	crSTA: avr.TWCR0_TWSTA,
-}
-
 var I2C1 = &I2C{
 	srReg: avr.TWSR1,
 	brReg: avr.TWBR1,
@@ -57,29 +51,8 @@ var I2C1 = &I2C{
 	crSTO: avr.TWCR1_TWSTO1,
 	crEA:  avr.TWCR1_TWEA1,
 	crSTA: avr.TWCR1_TWSTA1,
-}
-
-// SPI configuration
-var SPI0 = &SPI{
-	spcr: avr.SPCR0,
-	spdr: avr.SPDR0,
-	spsr: avr.SPSR0,
-
-	spcrR0:   avr.SPCR0_SPR0,
-	spcrR1:   avr.SPCR0_SPR1,
-	spcrCPHA: avr.SPCR0_CPHA,
-	spcrCPOL: avr.SPCR0_CPOL,
-	spcrDORD: avr.SPCR0_DORD,
-	spcrSPE:  avr.SPCR0_SPE,
-	spcrMSTR: avr.SPCR0_MSTR,
-
-	spsrI2X:  avr.SPSR0_SPI2X,
-	spsrSPIF: avr.SPSR0_SPIF,
-
-	sck: PB5,
-	sdo: PB3,
-	sdi: PB4,
-	cs:  PB2,
+	sda:   PE0,
+	scl:   PE1,
 }
 
 var SPI1 = &SPI{
