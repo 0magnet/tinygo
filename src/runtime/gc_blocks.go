@@ -95,6 +95,12 @@ const blockStateEach = 1<<blocksPerStateByte - 1
 // The byte value of a block where every block is a 'tail' block.
 const blockStateByteAllTails = byte(blockStateTail) * blockStateEach
 
+// stateByteHasMark reports whether any block in a state byte is marked, that
+// is, has both its head and its tail bit set.
+func stateByteHasMark(stateByte byte) bool {
+	return stateByte&(stateByte>>blocksPerStateByte) != 0
+}
+
 // String returns a human-readable version of the block state, for debugging.
 func (s blockState) String() string {
 	switch s {
@@ -171,6 +177,23 @@ func (b gcBlock) findHead() gcBlock {
 	return b
 }
 
+// findStart returns the first block of the object whose head is b. Like
+// findHead, it skips a whole state byte of tails at a time.
+func (b gcBlock) findStart() gcBlock {
+	for b > 0 {
+		prev := b - 1
+		if prev%blocksPerStateByte == blocksPerStateByte-1 && prev.stateByte() == blockStateByteAllTails {
+			b -= blocksPerStateByte
+			continue
+		}
+		if prev.state() != blockStateTail {
+			break
+		}
+		b--
+	}
+	return b
+}
+
 func (b gcBlock) stateByte() byte {
 	return *(*uint8)(unsafe.Add(metadataStart, b/blocksPerStateByte))
 }
@@ -195,6 +218,38 @@ func (b gcBlock) setState(newState blockState) {
 	if gcAsserts && b.state() != newState {
 		runtimeFatal("gc: setState() was not successful")
 	}
+}
+
+// setBlockStates sets the blocks from start to end (exclusive) to the state
+// repeated in stateByte: 0 frees them, blockStateByteAllTails makes them tails.
+func setBlockStates(start, end gcBlock, stateByte byte) {
+	if start >= end {
+		return
+	}
+	first := uintptr(start / blocksPerStateByte)
+	last := uintptr((end - 1) / blocksPerStateByte)
+	// The blocks of the first and last state bytes that are in the range.
+	firstMask := byte(blockStateEach<<(start%blocksPerStateByte)) & blockStateEach
+	lastMask := byte(blockStateEach >> (blocksPerStateByte - 1 - (end-1)%blocksPerStateByte))
+	if first == last {
+		firstMask &= lastMask
+	}
+	setStateBits(first, firstMask, stateByte)
+	if first == last {
+		return
+	}
+	for i := first + 1; i < last; i++ {
+		*(*uint8)(unsafe.Add(metadataStart, i)) = stateByte
+	}
+	setStateBits(last, lastMask, stateByte)
+}
+
+// setStateBits sets the blocks in mask of state byte i to the state repeated
+// in stateByte.
+func setStateBits(i uintptr, mask, stateByte byte) {
+	mask |= mask << blocksPerStateByte
+	p := (*uint8)(unsafe.Add(metadataStart, i))
+	*p = *p&^mask | stateByte&mask
 }
 
 // unmark changes the state of b from blockStateMark to blockStateHead.
@@ -508,12 +563,9 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 
 	// Set the block states.
 	block := blockFromAddr(uintptr(pointer))
-	i := block + gcBlock(neededBlocks) - 1
-	i.setState(blockStateHead)
-	for i != block {
-		i--
-		i.setState(blockStateTail)
-	}
+	head := block + gcBlock(neededBlocks) - 1
+	setBlockStates(block, head, blockStateByteAllTails)
+	head.setState(blockStateHead)
 
 	// Create the object header.
 	size -= unsafe.Sizeof(objHeader{})
@@ -572,11 +624,8 @@ func free(ptr unsafe.Pointer) {
 		runtimeFatal("free: invalid pointer")
 	}
 
-	allocationStart := firstBlock
-	for allocationStart != 0 && (allocationStart-1).state() == blockStateTail {
-		allocationStart--
-	}
-	if allocationStart != firstBlock {
+	// ptr must be the start of the object, so the block before it is no tail.
+	if firstBlock != 0 && (firstBlock-1).state() == blockStateTail {
 		gcLock.Unlock()
 		runtimeFatal("free: invalid pointer")
 	}
@@ -587,9 +636,7 @@ func free(ptr unsafe.Pointer) {
 		gcLock.Unlock()
 		runtimeFatal("free: invalid pointer")
 	}
-	for block := firstBlock; block <= lastBlock; block++ {
-		block.free()
-	}
+	setBlockStates(firstBlock, lastBlock+1, 0)
 	insertFreeRange(firstBlock.pointer(), uintptr(lastBlock-firstBlock+1))
 	gcLock.Unlock()
 }
@@ -603,9 +650,7 @@ func freeTaskStack(addr uintptr) {
 		runtimeFatal("gc: freeing pointer inside allocation")
 	}
 	lastBlock := firstBlock.findHead()
-	for block := firstBlock; block <= lastBlock; block++ {
-		block.free()
-	}
+	setBlockStates(firstBlock, lastBlock+1, 0)
 	insertFreeRange(ptr, uintptr(lastBlock-firstBlock+1))
 	gcLock.Unlock()
 }
@@ -789,10 +834,7 @@ func finishMark() {
 		lastBlock := blockFromAddr(uintptr(unsafe.Pointer(obj)))
 
 		// Find the first block in the allocation.
-		firstBlock := lastBlock
-		for firstBlock > 0 && (firstBlock-1).state() == blockStateTail {
-			firstBlock--
-		}
+		firstBlock := lastBlock.findStart()
 
 		// Compute the size of the allocation.
 		bodySize := uintptr(lastBlock-firstBlock)*bytesPerBlock + (bytesPerBlock - unsafe.Sizeof(objHeader{}))
@@ -846,9 +888,21 @@ func sweep() uintptr {
 	var freeBlocks uintptr
 	for {
 		// Scan backwards until we find a marked head.
-		// Free the blocks as we go.
+		// Free the blocks as we go, a whole state byte at a time if it holds
+		// no marked block.
 		freeEnd := block
-		for block > 0 && (block-1).state() != blockStateMark {
+		for block > 0 {
+			if block%blocksPerStateByte == 0 {
+				p := (*uint8)(unsafe.Add(metadataStart, (block-1)/blocksPerStateByte))
+				if !stateByteHasMark(*p) {
+					*p = 0
+					block -= blocksPerStateByte
+					continue
+				}
+			}
+			if (block - 1).state() == blockStateMark {
+				break
+			}
 			block--
 			block.free()
 		}
@@ -872,9 +926,7 @@ func sweep() uintptr {
 		}
 
 		// Skip the tail.
-		for block > 0 && (block-1).state() == blockStateTail {
-			block--
-		}
+		block = block.findStart()
 	}
 
 	if gcDebugVerbose {
