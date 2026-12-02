@@ -1,4 +1,4 @@
-//go:build scheduler.cores && !rp2040 && !rp2350
+//go:build scheduler.cores && !rp2040 && !rp2350 && (baremetal || !linux)
 
 package runtime
 
