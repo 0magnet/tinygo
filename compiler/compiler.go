@@ -1745,6 +1745,13 @@ func (b *builder) markReflectMethodUseFor(call *ssa.CallCommon, target llvm.Valu
 		return
 	}
 	switch method.Name() {
+	case "StructOf":
+		if !call.IsInvoke() && method.Pkg().Path() == "reflect" {
+			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-structof", ""))
+			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-makefunc", ""))
+			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-method", ""))
+		}
+		return
 	case "Method", "MethodByName", "Methods":
 	default:
 		return
@@ -1936,6 +1943,19 @@ func (b *builder) getComparisonPointer(value ssa.Value) llvm.Value {
 		return global
 	}
 	return b.getValuePointer(value)
+}
+
+// isUntypedNil reports whether v is a constant of type untyped nil.
+func isUntypedNil(v ssa.Value) bool {
+	basic, ok := v.Type().(*types.Basic)
+	return ok && basic.Kind() == types.UntypedNil
+}
+
+func boolToUint64(b bool) uint64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // isRangeLoopCompare returns whether expr is the (index + 1) < len(slice) test
@@ -2943,6 +2963,10 @@ func (b *builder) createExpr(expr ssa.Value) (llvm.Value, error) {
 			return buf, nil
 		}
 	case *ssa.BinOp:
+		if isUntypedNil(expr.X) && isUntypedNil(expr.Y) {
+			// go/ssa gives a constant nil compared against nil the type untyped nil.
+			return llvm.ConstInt(b.ctx.Int1Type(), boolToUint64(expr.Op == token.EQL), false), nil
+		}
 		if b.isMemequalComparison(expr) {
 			x := b.getComparisonPointer(expr.X)
 			y := b.getComparisonPointer(expr.Y)

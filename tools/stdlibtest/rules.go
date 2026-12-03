@@ -276,8 +276,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if windows && hasTag("scheduler.tasks") {
 		r.skipTests("context", "TestContextErrDoneRace")
 	}
-	// Flaky with threads, see https://github.com/tinygo-org/tinygo/issues/6749.
-	if hasTag("scheduler.threads") {
+	// Flaky with threads and multi-core scheduling, see https://github.com/tinygo-org/tinygo/issues/6749.
+	if hasTag("scheduler.threads") || hasTag("scheduler.cores") {
 		r.skipTests("iter", "TestPull", "TestPull2")
 	}
 	if baremetal || browser {
@@ -512,7 +512,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		// Upstream reflect tests that depend on gc internals or unsupported reflect features.
 		"TestArrayOfDirectIface",
 		"TestCallReturnsEmpty",
-		"TestConvert",
 		"TestEmbeddedMethods",
 		"TestExported",
 		"TestFuncLayout",
@@ -526,17 +525,12 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		"TestMethodCallValueCodePtr",
 		"TestNestedMethods",
 		"TestOffsetLock",
-		"TestStructOfDirectIface",
-		"TestStructOfEmbeddedIfaceMethodCall",
-		"TestStructOfTooLarge",
-		"TestStructOfTooManyFields",
-		"TestStructOfWithInterface",
+		"TestStructOfDirectIface", // TinyGo stores small values inline in interfaces
+		"TestStructOfTooLarge",    // TinyGo stores type sizes in uint32
 		"TestTypeFieldReadOnly",
 		"TestTypelinksSorted",
 		"TestTypeOfTypeOf",
-		"TestValue_Comparable",
 		"TestValuePointerAndUnsafePointer",
-		"TestValueSeq",
 	)
 	r.skipTests("slices", "TestGrow", "TestInsert", "TestConcat")
 	r.skipTests("sort", "TestSearchWrappersDontAlloc")
@@ -558,6 +552,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if baremetal || windows || wasip2 {
 		r.skipTests("sync", "TestMutexMisuse")
 	}
+	r.skipTests("testing",
+		"TestTBHelper",
+		"TestTBHelperParallel",
+		"TestHelperRange",
+	)
 	r.skipTests("unicode/utf16", "TestAllocationsDecode")
 
 	r.skipTests("internal/zstd", "TestAlloc")

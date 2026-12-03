@@ -81,3 +81,10 @@ p2==zero false
 q1==q2 false
 q1==q2 true
 n1==n2 true
+constant nil comparison
+pointer: nil
+slice: nil
+func: nil
+unsafe.Pointer: nil
+true
+false

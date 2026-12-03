@@ -65,10 +65,6 @@ func OptimizePackage(mod llvm.Module, config *compileopts.Config) {
 // always be run before emitting machine code.
 func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	optLevel, speedLevel, _ := config.OptLevel()
-	instcombine := "instcombine"
-	if llvm.VersionMajor >= 18 {
-		instcombine += "<no-verify-fixpoint>"
-	}
 
 	// Make sure these functions are kept in tact during TinyGo transformation passes.
 	for _, name := range functionsUsedInTransforms {
@@ -94,18 +90,18 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		}
 	}
 
+	opts := llvm.NewPassBuilderOptions()
+	defer opts.Dispose()
+	// sroa turns a composite literal built in a stack slot into values
+	// before escape analysis looks at it: go/ssa builds one with stores
+	// and a load, and since x/tools v0.52 orders those stores so that
+	// instcombine no longer forwards them, which left a pointer stored
+	// in the literal looking as if it escaped.
+	prepPasses := "globaldce,globalopt,ipsccp,sroa," + instcombine() + ",adce,function-attrs"
 	if speedLevel > 0 {
 		// Run some preparatory passes for the Go optimizer.
-		// sroa turns a composite literal built in a stack slot into values
-		// before escape analysis looks at it: go/ssa builds one with stores
-		// and a load, and since x/tools v0.52 orders those stores so that
-		// instcombine no longer forwards them, which left a pointer stored
-		// in the literal looking as if it escaped.
-		po := llvm.NewPassBuilderOptions()
-		defer po.Dispose()
-		optPasses := "globaldce,globalopt,ipsccp,sroa," + instcombine + ",adce,function-attrs"
 		blockGlobalAllocPromotion(mod)
-		err := mod.RunPasses(optPasses, llvm.TargetMachine{}, po)
+		err := mod.RunPasses(prepPasses, llvm.TargetMachine{}, opts)
 		removeGlobalAllocPromotionMarker(mod)
 		if err != nil {
 			return []error{fmt.Errorf("could not build pass pipeline: %w", err)}
@@ -113,66 +109,65 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		// Run TinyGo-specific optimization passes.
 		OptimizeStringToBytes(mod)
 		OptimizeStringFromBytes(mod)
-		maxStackSize := config.MaxStackAlloc()
-		if err := InlineAllocConstructors(mod, maxStackSize); err != nil {
+		if err := InlineAllocConstructors(mod, config.MaxStackAlloc()); err != nil {
 			return []error{err}
 		}
-		OptimizeAllocs(mod, nil, maxStackSize, nil)
-		if err := optimizeInterfaces(mod, config); err != nil {
-			return []error{err}
-		}
+	}
 
-		errs := LowerInterrupts(mod)
-		if len(errs) > 0 {
-			return errs
-		}
+	if speedLevel > 0 {
+		OptimizeAllocs(mod, nil, config.MaxStackAlloc(), nil)
+	}
 
+	// Must be run at any optimization level.
+	if err := optimizeInterfaces(mod, config); err != nil {
+		return []error{err}
+	}
+
+	errs := LowerInterrupts(mod)
+	if len(errs) > 0 {
+		return errs
+	}
+
+	if speedLevel > 0 {
 		// After interfaces are lowered, there are many more opportunities for
 		// interprocedural optimizations. To get them to work, function
 		// attributes have to be updated first.
 		blockGlobalAllocPromotion(mod)
-		err = mod.RunPasses(optPasses, llvm.TargetMachine{}, po)
+		err := mod.RunPasses(prepPasses, llvm.TargetMachine{}, opts)
 		removeGlobalAllocPromotionMarker(mod)
 		if err != nil {
 			return []error{fmt.Errorf("could not build pass pipeline: %w", err)}
 		}
+	}
 
-		// Run TinyGo-specific interprocedural optimizations.
-		if config.Options.PrintAllocs != nil && config.Options.PrintAllocsCover {
-			// The go coverage tool expects this header before any blocks.
-			fmt.Fprintln(os.Stderr, "mode: set")
-		}
-		OptimizeAllocs(mod, config.Options.PrintAllocs, maxStackSize,
-			func(pos token.Position, reason string) {
-				var line string
-				if config.Options.PrintAllocsCover {
-					line = FormatAllocCover(pos)
-				} else {
-					line = FormatAllocReason(pos, reason)
-				}
-				if line != "" {
-					fmt.Fprintln(os.Stderr, line)
-				}
-			},
-		)
+	// Run TinyGo-specific interprocedural optimizations.
+	if config.Options.PrintAllocs != nil && config.Options.PrintAllocsCover {
+		// The go coverage tool expects this header before any blocks.
+		fmt.Fprintln(os.Stderr, "mode: set")
+	}
+	OptimizeAllocs(mod, config.Options.PrintAllocs, config.MaxStackAlloc(),
+		func(pos token.Position, reason string) {
+			var line string
+			if config.Options.PrintAllocsCover {
+				line = FormatAllocCover(pos)
+			} else {
+				line = FormatAllocReason(pos, reason)
+			}
+			if line != "" {
+				fmt.Fprintln(os.Stderr, line)
+			}
+		},
+	)
+
+	if speedLevel > 0 {
 		OptimizeStringToBytes(mod)
 		OptimizeStringFromBytes(mod)
 		OptimizeStringEqual(mod)
+	}
 
-	} else {
-		// Must be run at any optimization level.
-		if err := optimizeInterfaces(mod, config); err != nil {
-			return []error{err}
-		}
-		errs := LowerInterrupts(mod)
-		if len(errs) > 0 {
-			return errs
-		}
-
+	if speedLevel == 0 {
 		// Clean up some leftover symbols of the previous transformations.
-		po := llvm.NewPassBuilderOptions()
-		defer po.Dispose()
-		err := mod.RunPasses("globaldce", llvm.TargetMachine{}, po)
+		err := mod.RunPasses("globaldce", llvm.TargetMachine{}, opts)
 		if err != nil {
 			return []error{fmt.Errorf("could not build pass pipeline: %w", err)}
 		}
@@ -210,7 +205,7 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	if speedLevel > 0 {
 		// Remove late-folded branches before GC roots make their globals escape.
 		// See https://github.com/tinygo-org/tinygo/pull/6256#issuecomment-6879072850.
-		passes += ",function(" + instcombine + ",simplifycfg),globalopt,globaldce"
+		passes += ",function(" + instcombine() + ",simplifycfg),globalopt,globaldce"
 	}
 	blockGlobalAllocPromotion(mod)
 	err := mod.RunPasses(passes, llvm.TargetMachine{}, po)
@@ -257,6 +252,15 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	}
 
 	return nil
+}
+
+// instcombine returns the appropriate instcombine pass name for the current LLVM version.
+func instcombine() string {
+	instcombine := "instcombine"
+	if llvm.VersionMajor >= 18 {
+		instcombine += "<no-verify-fixpoint>"
+	}
+	return instcombine
 }
 
 func optimizeInterfaces(mod llvm.Module, config *compileopts.Config) error {

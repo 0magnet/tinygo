@@ -343,7 +343,7 @@ func (v Value) Comparable() bool {
 		return v.Type().Comparable()
 
 	case Interface:
-		return v.Elem().Comparable()
+		return v.IsNil() || v.Elem().Comparable()
 
 	case Struct:
 		for i := 0; i < v.NumField(); i++ {
@@ -1692,19 +1692,17 @@ func convertOp(src Value, typ Type) (Value, bool) {
 				}
 			}
 		case String:
-			if !src.typecode.elem().isNamed() {
-				switch src.Type().Elem().Kind() {
-				case Uint8:
-					return cvtBytesString(src, rtype), true
-				case Int32:
-					return cvtRunesString(src, rtype), true
-				}
+			switch src.Type().Elem().Kind() {
+			case Uint8:
+				return cvtBytesString(src, rtype), true
+			case Int32:
+				return cvtRunesString(src, rtype), true
 			}
 		}
 
 	case String:
 		rtype := typ.(*RawType)
-		if typ.Kind() == Slice && !rtype.elem().isNamed() {
+		if typ.Kind() == Slice {
 			switch typ.Elem().Kind() {
 			case Uint8:
 				return cvtStringBytes(src, rtype), true
@@ -2787,6 +2785,42 @@ func callMakeFunc(context unsafe.Pointer, argPointers, resultPointers []unsafe.P
 	}
 	runtimeKeepAlive(impl)
 	runtimeKeepAlive(unsafe.SliceData(out))
+}
+
+//go:linkname dynamicMethodContext internal/reflectlite.dynamicMethodContext
+func dynamicMethodContext(actualType, receiver, signature unsafe.Pointer) unsafe.Pointer {
+	typ := (*RawType)(actualType)
+	for _, method := range typ.dynamicMethods() {
+		if method.source.signature != signature {
+			continue
+		}
+		receiverValue := Value{
+			typecode: typ,
+			value:    receiver,
+			flags:    valueFlagExported,
+		}
+		callback := func(args []Value) []Value { return method.call(receiverValue, args) }
+		header := (*funcHeader)(unsafe.Pointer(&callback))
+		return unsafe.Pointer(&makeFuncContext{
+			typ:             method.funcType(nil),
+			callbackContext: header.Context,
+			callbackCode:    header.Code,
+		})
+	}
+	panic("reflect: dynamic method is unavailable")
+}
+
+//go:linkname dynamicTypeHasMethod internal/reflectlite.dynamicTypeHasMethod
+func dynamicTypeHasMethod(actualType, signature unsafe.Pointer) bool {
+	if actualType == nil {
+		return false
+	}
+	for _, method := range (*RawType)(actualType).dynamicMethods() {
+		if method.source.signature == signature {
+			return true
+		}
+	}
+	return false
 }
 
 func (v Value) Method(i int) Value {

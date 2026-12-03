@@ -909,10 +909,42 @@ func TestConvertBasic(t *testing.T) {
 	}
 
 	type namedString string
+	type namedByte byte
+	type namedRune rune
 
 	c = v.Convert(TypeOf(namedString("")))
 	if c.Type().Kind() != String || c.Type().Name() != "namedString" {
 		t.Errorf("Convert(string -> namedString")
+	}
+
+	b := v.Convert(TypeFor[[]namedByte]())
+	if got := b.Convert(TypeFor[string]()).String(); got != "hello" {
+		t.Errorf("Convert(string -> []namedByte -> string) = %q, want %q", got, "hello")
+	}
+	r := v.Convert(TypeFor[[]namedRune]())
+	if got := r.Convert(TypeFor[string]()).String(); got != "hello" {
+		t.Errorf("Convert(string -> []namedRune -> string) = %q, want %q", got, "hello")
+	}
+}
+
+func TestNilInterfaceComparable(t *testing.T) {
+	var x any
+	v := ValueOf(&x).Elem()
+	if !v.Comparable() {
+		t.Error("nil interface Value.Comparable() = false, want true")
+	}
+}
+
+func TestNilArrayPointerSeq(t *testing.T) {
+	i := int64(0)
+	for v := range ValueOf((*[3]int)(nil)).Seq() {
+		if v.Int() != i {
+			t.Fatalf("got %d, want %d", v.Int(), i)
+		}
+		i++
+	}
+	if i != 3 {
+		t.Fatalf("got %d iterations, want 3", i)
 	}
 }
 

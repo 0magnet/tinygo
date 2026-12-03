@@ -115,6 +115,33 @@ func main() {
 	var n1, n2 nestedPaddedStruct
 	(*[72]byte)(unsafe.Pointer(&n2))[71] = 1 // a padding byte
 	println("n1==n2", n1 == n2)
+	println("constant nil comparison")
+	switch (*int)(nil) {
+	case nil:
+		println("pointer: nil")
+	default:
+		println("pointer: not nil")
+	}
+	switch []int(nil) {
+	case nil:
+		println("slice: nil")
+	default:
+		println("slice: not nil")
+	}
+	switch (func())(nil) {
+	case nil:
+		println("func: nil")
+	default:
+		println("func: not nil")
+	}
+	switch unsafe.Pointer(nil) {
+	case nil:
+		println("unsafe.Pointer: nil")
+	default:
+		println("unsafe.Pointer: not nil")
+	}
+	println((*int)(nil) == nil)
+	println(map[int]int(nil) != nil)
 }
 
 type plainStruct struct {
