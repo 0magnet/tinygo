@@ -420,8 +420,12 @@ func (c *context) canonicalFunctionName(f *ssa.Function) string {
 		if ptr, ok := t.(*types.Pointer); ok {
 			t = types.Unalias(ptr.Elem())
 		}
-		if named, ok := t.(*types.Named); ok && named.TypeArgs().Len() != 0 {
-			receiver, _ := c.getTypeCodeName(recv.Type())
+		// A wrapper for a receiver that is or holds a function-local type is
+		// named like one for every other local type of that name, so use the
+		// disambiguated type name for those too.
+		named, _ := t.(*types.Named)
+		receiver, local := c.getTypeCodeName(recv.Type())
+		if local || named != nil && named.TypeArgs().Len() != 0 {
 			name = "(" + receiver + ")." + f.Name()
 		}
 	}

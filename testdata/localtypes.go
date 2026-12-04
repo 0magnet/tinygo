@@ -184,6 +184,55 @@ func issue4931MethodB() int {
 	return issue4931Runner[T]{}.run(items)
 }
 
+// promotedBase gives its methods to local types of the same name declared
+// in different functions, which need wrappers of their own.
+type promotedBase struct{ tag string }
+
+func (b promotedBase) Tag() string { return b.tag }
+
+type promotedTagger interface{ Tag() string }
+
+func promotedLocalA() string {
+	type shadow struct {
+		n int
+		promotedBase
+	}
+	var v promotedTagger = &shadow{n: 1, promotedBase: promotedBase{tag: "A"}}
+	return v.Tag()
+}
+
+func promotedLocalB() string {
+	type shadow struct {
+		s string
+		f float64
+		promotedBase
+	}
+	var v promotedTagger = shadow{s: "x", promotedBase: promotedBase{tag: "B"}}
+	return v.Tag()
+}
+
+// The same, through an unnamed struct that embeds the local type.
+func promotedUnnamedA() string {
+	type res struct{ promotedBase }
+	var v promotedTagger = struct {
+		res
+		N int
+	}{res{promotedBase{tag: "C"}}, 1}
+	return v.Tag()
+}
+
+func promotedUnnamedB() string {
+	type res struct {
+		promotedBase
+		S string
+	}
+	var v promotedTagger = struct {
+		res
+		N int
+	}{res{promotedBase{tag: "D"}, "x"}, 2}
+	return v.Tag()
+}
+
 func expect(name string, ok bool) {
 	if ok {
 		println("ok:", name)
@@ -405,4 +454,10 @@ func main() {
 	expect("aliasMethod[float64] accepts own", aliasMethodCheck64(aliasMethod64))
 	expect("aliasMethod[float32] rejects [float64]", !aliasMethodCheck32(aliasMethod64))
 	expect("aliasMethod[float64] rejects [float32]", !aliasMethodCheck64(aliasMethod32))
+
+	// Methods promoted to same-named local types get one wrapper each.
+	expect("promotedLocalA.shadow.Tag", promotedLocalA() == "A")
+	expect("promotedLocalB.shadow.Tag", promotedLocalB() == "B")
+	expect("promotedUnnamedA.res.Tag", promotedUnnamedA() == "C")
+	expect("promotedUnnamedB.res.Tag", promotedUnnamedB() == "D")
 }
