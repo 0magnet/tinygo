@@ -166,10 +166,10 @@ func (i2c *I2C) startMaster() {
 	// (= 2^0 = 1 cycle ≈ 25 ns at 40 MHz), which fires before SCL can rise
 	// even with external pull-ups, stalling every transaction.
 	// Set both to the maximum (0x1f = 2^31 ≈ 53 s) to effectively disable them.
-	i2c.Bus.SCL_ST_TIME_OUT.Set(0x1f)
-	i2c.Bus.SCL_MAIN_ST_TIME_OUT.Set(0x1f)
+	i2c.Bus.SCL_ST_TIME_OUT.Set(esp.I2C_SCL_ST_TIME_OUT_SCL_ST_TO_Msk)
+	i2c.Bus.SCL_MAIN_ST_TIME_OUT.Set(esp.I2C_SCL_MAIN_ST_TIME_OUT_SCL_MAIN_ST_TO_Msk)
 	// enable master mode
-	i2c.Bus.CTR.Set(0x113)
+	i2c.Bus.CTR.Set(esp.I2C_CTR_SDA_FORCE_OUT | esp.I2C_CTR_SCL_FORCE_OUT | esp.I2C_CTR_MS_MODE | esp.I2C_CTR_CLK_EN)
 	i2c.Bus.SetCTR_CONF_UPGATE(1)
 	i2c.resetMaster()
 }
@@ -233,7 +233,7 @@ type i2cCommand struct {
 //go:linkname nanotime runtime.nanotime
 func nanotime() int64
 
-const i2cIntMask = esp.I2C_INT_STATUS_END_DETECT_INT_ST_Msk | esp.I2C_INT_STATUS_TRANS_COMPLETE_INT_ST_Msk | esp.I2C_INT_STATUS_TIME_OUT_INT_ST_Msk | esp.I2C_INT_STATUS_NACK_INT_ST_Msk
+const i2cIntMask = esp.I2C_INT_ST_END_DETECT_Msk | esp.I2C_INT_ST_TRANS_COMPLETE_Msk | esp.I2C_INT_ST_TIME_OUT_Msk | esp.I2C_INT_ST_NACK_Msk
 
 func (i2c *I2C) transmit(addr uint16, cmd []i2cCommand, timeoutMS int) error {
 	bus := i2c.Bus
@@ -386,7 +386,7 @@ func (i2c *I2C) runCommands(addr uint16, cmd []i2cCommand, timeoutMS int) error 
 			bus.SetCTR_TRANS_START(1)
 			end := nanotime() + timeoutNS
 			var mask uint32
-			for mask = bus.INT_STATUS.Get(); mask&i2cIntMask == 0; mask = bus.INT_STATUS.Get() {
+			for mask = bus.INT_ST.Get(); mask&i2cIntMask == 0; mask = bus.INT_ST.Get() {
 				if nanotime() > end {
 					if readTo != nil {
 						return errI2CReadTimeout
@@ -395,7 +395,7 @@ func (i2c *I2C) runCommands(addr uint16, cmd []i2cCommand, timeoutMS int) error 
 				}
 			}
 			switch {
-			case mask&esp.I2C_INT_STATUS_NACK_INT_ST_Msk != 0:
+			case mask&esp.I2C_INT_ST_NACK_Msk != 0:
 				// Slave NACK: device absent or refused a data byte.
 				// i2cCMD_READLAST uses ack_check_en=0, so the master's own last-byte
 				// NACK (ack_val=1) does NOT trigger NACK_INT; any NACK_INT here is
@@ -404,7 +404,7 @@ func (i2c *I2C) runCommands(addr uint16, cmd []i2cCommand, timeoutMS int) error 
 				// needed here.  The TX FIFO is flushed at the top of each transmit()
 				// call, so stale bytes do not carry over to the next transaction.
 				return errI2CAckExpected
-			case mask&esp.I2C_INT_STATUS_TIME_OUT_INT_ST_Msk != 0:
+			case mask&esp.I2C_INT_ST_TIME_OUT_Msk != 0:
 				i2c.resetMaster()
 				if readTo != nil {
 					return errI2CReadTimeout

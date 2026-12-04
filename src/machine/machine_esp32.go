@@ -347,11 +347,11 @@ func (p Pin) configureRTCPull(mode PinMode) {
 		esp.RTC_IO.SetTOUCH_PAD3_RUE(rue)
 		esp.RTC_IO.SetTOUCH_PAD3_RDE(rde)
 	case 25:
-		esp.RTC_IO.SetPAD_DAC1_PDAC1_RUE(rue)
-		esp.RTC_IO.SetPAD_DAC1_PDAC1_RDE(rde)
+		esp.RTC_IO.SetPAD_DAC1_RUE(rue)
+		esp.RTC_IO.SetPAD_DAC1_RDE(rde)
 	case 26:
-		esp.RTC_IO.SetPAD_DAC2_PDAC2_RUE(rue)
-		esp.RTC_IO.SetPAD_DAC2_PDAC2_RDE(rde)
+		esp.RTC_IO.SetPAD_DAC2_RUE(rue)
+		esp.RTC_IO.SetPAD_DAC2_RDE(rde)
 	case 27:
 		esp.RTC_IO.SetTOUCH_PAD7_RUE(rue)
 		esp.RTC_IO.SetTOUCH_PAD7_RDE(rde)
@@ -435,7 +435,7 @@ var (
 )
 
 func setupPinInterrupt() error {
-	interruptMapCore0(esp.IRQ_GPIO).Set(cpuInterruptFromPin)
+	esp.DPORT.CORE_0_INTR_MAP[esp.IRQ_GPIO].Set(cpuInterruptFromPin)
 	return interrupt.New(cpuInterruptFromPin, handleGPIOInterrupt).Enable()
 }
 
@@ -506,12 +506,12 @@ var (
 const cpuInterruptFromUART = 8
 
 // uartInterrupts is the set of UART interrupt flags we care about for RX.
-const uartInterrupts = esp.UART_INT_ENA_RXFIFO_FULL_INT_ENA |
-	esp.UART_INT_ENA_RXFIFO_TOUT_INT_ENA |
-	esp.UART_INT_ENA_PARITY_ERR_INT_ENA |
-	esp.UART_INT_ENA_FRM_ERR_INT_ENA |
-	esp.UART_INT_ENA_RXFIFO_OVF_INT_ENA |
-	esp.UART_INT_ENA_GLITCH_DET_INT_ENA
+const uartInterrupts = esp.UART_INT_ENA_RXFIFO_FULL |
+	esp.UART_INT_ENA_RXFIFO_TOUT |
+	esp.UART_INT_ENA_PARITY_ERR |
+	esp.UART_INT_ENA_FRM_ERR |
+	esp.UART_INT_ENA_RXFIFO_OVF |
+	esp.UART_INT_ENA_GLITCH_DET
 
 type UART struct {
 	Bus    *esp.UART_Type
@@ -597,11 +597,11 @@ func (uart *UART) configureInterrupt() {
 	// Map this UART's peripheral interrupt to a CPU interrupt line via DPORT.
 	switch uart.Bus {
 	case esp.UART0:
-		interruptMapCore0(esp.IRQ_UART0).Set(cpuInterruptFromUART)
+		esp.DPORT.CORE_0_INTR_MAP[esp.IRQ_UART0].Set(cpuInterruptFromUART)
 	case esp.UART1:
-		interruptMapCore0(esp.IRQ_UART1).Set(cpuInterruptFromUART)
+		esp.DPORT.CORE_0_INTR_MAP[esp.IRQ_UART1].Set(cpuInterruptFromUART)
 	case esp.UART2:
-		interruptMapCore0(esp.IRQ_UART2).Set(cpuInterruptFromUART)
+		esp.DPORT.CORE_0_INTR_MAP[esp.IRQ_UART2].Set(cpuInterruptFromUART)
 	}
 
 	// Register the ISR only once (shared across all UARTs on the same CPU int).
@@ -633,7 +633,7 @@ func (uart *UART) serveInterrupt() {
 	// Block UART interrupts while processing.
 	uart.Bus.INT_ENA.ClearBits(uartInterrupts)
 
-	if interruptFlag&(esp.UART_INT_ENA_RXFIFO_FULL_INT_ENA|esp.UART_INT_ENA_RXFIFO_TOUT_INT_ENA) != 0 {
+	if interruptFlag&(esp.UART_INT_ENA_RXFIFO_FULL|esp.UART_INT_ENA_RXFIFO_TOUT) != 0 {
 		for uart.Bus.GetSTATUS_RXFIFO_CNT() > 0 {
 			// The ESP32 UART FIFO must be accessed through the AHB address
 			// (base + 0x200C0000 == 0x60000000 for UART0), not the APB FIFO
@@ -644,16 +644,16 @@ func (uart *UART) serveInterrupt() {
 			}
 		}
 	}
-	if interruptFlag&esp.UART_INT_ENA_PARITY_ERR_INT_ENA > 0 {
+	if interruptFlag&esp.UART_INT_ENA_PARITY_ERR > 0 {
 		uart.parityErrorDetected = true
 	}
-	if interruptFlag&esp.UART_INT_ENA_FRM_ERR_INT_ENA != 0 {
+	if interruptFlag&esp.UART_INT_ENA_FRM_ERR != 0 {
 		uart.dataErrorDetected = true
 	}
-	if interruptFlag&esp.UART_INT_ENA_RXFIFO_OVF_INT_ENA != 0 {
+	if interruptFlag&esp.UART_INT_ENA_RXFIFO_OVF != 0 {
 		uart.dataOverflowDetected = true
 	}
-	if interruptFlag&esp.UART_INT_ENA_GLITCH_DET_INT_ENA != 0 {
+	if interruptFlag&esp.UART_INT_ENA_GLITCH_DET != 0 {
 		uart.dataErrorDetected = true
 	}
 
@@ -676,16 +676,16 @@ func (uart *UART) enableReceiver() {
 	uart.Bus.SetCONF1_RX_TOUT_THRHD(2)
 	uart.Bus.SetCONF1_RX_TOUT_EN(1)
 	// Enable RX-related interrupts.
-	uart.Bus.SetINT_ENA_RXFIFO_FULL_INT_ENA(1)
-	uart.Bus.SetINT_ENA_RXFIFO_TOUT_INT_ENA(1)
-	uart.Bus.SetINT_ENA_FRM_ERR_INT_ENA(1)
-	uart.Bus.SetINT_ENA_PARITY_ERR_INT_ENA(1)
-	uart.Bus.SetINT_ENA_GLITCH_DET_INT_ENA(1)
-	uart.Bus.SetINT_ENA_RXFIFO_OVF_INT_ENA(1)
+	uart.Bus.SetINT_ENA_RXFIFO_FULL(1)
+	uart.Bus.SetINT_ENA_RXFIFO_TOUT(1)
+	uart.Bus.SetINT_ENA_FRM_ERR(1)
+	uart.Bus.SetINT_ENA_PARITY_ERR(1)
+	uart.Bus.SetINT_ENA_GLITCH_DET(1)
+	uart.Bus.SetINT_ENA_RXFIFO_OVF(1)
 }
 
 func (uart *UART) writeByte(b byte) error {
-	for (uart.Bus.STATUS.Get()>>16)&0xff >= 128 {
+	for uart.Bus.GetSTATUS_TXFIFO_CNT() >= 128 {
 		// Read UART_TXFIFO_CNT from the status register, which indicates how
 		// many bytes there are in the transmit buffer. Wait until there are
 		// less than 128 bytes in this buffer (the default buffer size).
@@ -920,10 +920,4 @@ func (spi *SPI) Tx(w, r []byte) error {
 // ResetReasonRaw returns the chip specific reset code.
 func ResetReasonRaw() uint32 {
 	return esp.RTC_CNTL.GetRESET_STATE_RESET_CAUSE_PROCPU()
-}
-
-// interruptMapCore0 returns the interrupt matrix register of the PRO core for
-// interrupt source irq.
-func interruptMapCore0(irq int) *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.DPORT.PRO_MAC_INTR_MAP), irq*4))
 }
