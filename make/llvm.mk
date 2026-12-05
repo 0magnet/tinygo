@@ -75,10 +75,11 @@ endif
     CGO_LDFLAGS+=-L$(abspath $(LLVM_BUILDDIR)/lib) -lclang $(CLANG_LIBS) $(LLD_LIBS) $(shell $(LLVM_CONFIG_PREFIX) $(LLVM_BUILDDIR)/bin/llvm-config --ldflags --libs --system-libs $(LLVM_COMPONENTS)) -lstdc++ $(CGO_LDFLAGS_EXTRA)
 endif
 
-# Pinned in llvm-version.txt: llvmorg-23.1.5 of llvm/llvm-project. Xtensa (ESP32,
+# Pinned in llvm-version.txt: llvmorg-23.1.7 of llvm/llvm-project. Xtensa (ESP32,
 # ESP32-S3) is not built: its backend is Espressif's, in tinygo-org/llvm-project
 # tinygo_22.x and espressif/llvm-project esp_main, not in LLVM 23.1.
-# llvm-patches/ holds fixes from LLVM main that are not in the release yet.
+# llvm-patches/ holds fixes from LLVM main that are not in the release yet,
+# none since 23.1.6 took the FunctionAttrs capture fix (llvm/llvm-project#231536).
 LLVM_REVISION = $(shell cat llvm-version.txt)
 
 llvm-source: ## Get or update LLVM sources
@@ -93,7 +94,7 @@ llvm-source: ## Get or update LLVM sources
 	    git fetch --depth=1 origin $(LLVM_REVISION); \
 	  fi && \
 	  git checkout -f $(LLVM_REVISION) && \
-	  for p in $(CURDIR)/llvm-patches/*.patch; do git apply $$p || exit 1; done
+	  for p in $(CURDIR)/llvm-patches/*.patch; do [ -e "$$p" ] || continue; git apply $$p || exit 1; done
 
 # Configure LLVM.
 TINYGO_SOURCE_DIR=$(shell pwd)
