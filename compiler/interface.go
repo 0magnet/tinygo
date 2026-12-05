@@ -500,10 +500,9 @@ func (c *context) getTypeCode(typ types.Type) llvm.Value {
 		// Precompute these so we don't have to calculate them at runtime.
 		if types.Comparable(typ) {
 			metabyte |= 1 << 6
-		}
-
-		if isBinaryComparable(typ) {
-			metabyte |= 1 << 7
+			if c.isByteComparable(typ) {
+				metabyte |= 1 << 7
+			}
 		}
 
 		switch typ := typ.(type) {
@@ -1787,6 +1786,34 @@ func (c *context) getMethodSetValue(owner types.Type, methods []*types.Func) llv
 	}, false)
 }
 
+func (c *context) getMethodExpressionFunction(fn *ssa.Function) llvm.Value {
+	if fn.Signature.Recv() != nil || !strings.HasSuffix(fn.Name(), "$thunk") {
+		return llvm.Value{}
+	}
+	obj, ok := fn.Object().(*types.Func)
+	if !ok || isGenericMethod(obj) || fn.Signature.Params().Len() == 0 {
+		return llvm.Value{}
+	}
+	// markReflectMethodUseFor skips the reflect package, so only the thunk can
+	// carry the retention marker. These thunks differ from the method set entry.
+	if obj.Pkg() != nil && obj.Pkg().Path() == "reflect" && isReflectMethodLookup(obj.Name()) {
+		return llvm.Value{}
+	}
+	receiver := fn.Signature.Params().At(0).Type()
+	if types.IsInterface(receiver) {
+		return llvm.Value{}
+	}
+	selection := c.program.MethodSets.MethodSet(receiver).Lookup(obj.Pkg(), obj.Name())
+	if selection == nil {
+		return llvm.Value{}
+	}
+	method := c.program.MethodValue(selection)
+	if method == nil {
+		return llvm.Value{}
+	}
+	return c.getReflectMethodFunction(method, fn.Signature)
+}
+
 func (c *context) getReflectMethodFunction(method *ssa.Function, sig *types.Signature) llvm.Value {
 	methodType, methodFn := c.getFunction(method)
 	wrapperType := c.getLLVMFunctionType(sig)
@@ -1802,7 +1829,8 @@ func (c *context) getReflectMethodFunction(method *ssa.Function, sig *types.Sign
 		return methodFn
 	}
 
-	name := "reflect/method:" + methodFn.Name()
+	sigName, _ := c.getTypeCodeName(sig)
+	name := "reflect/method:" + c.getFunctionInfo(method).linkName + ":" + sigName
 	if wrapper := c.mod.NamedFunction(name); !wrapper.IsNil() {
 		return wrapper
 	}

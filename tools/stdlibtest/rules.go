@@ -60,7 +60,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("os/signal")
 	// The plugin test programs fail to link libdl.
 	r.skipPackage("plugin")
-	// Weak pointers stay non-nil after GC and after a finalizer is enqueued.
+	// Conservative stack scanning keeps test pointers live across runtime.GC.
 	r.skipPackage("weak")
 	// TinyGo's build tags leave no runnable Linux tests.
 	r.skipPackage("embed")
@@ -88,8 +88,12 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	} else {
 		r.skipPackage("internal/godebug")
 	}
-	// The polling tests reach an unimplemented semacquire path.
-	r.skipPackage("internal/poll")
+	if linux {
+		// TestSplicePipePool waits for GC to drain sync.Pool and finalize pipes.
+		r.skipTests("internal/poll", "TestSplicePipePool")
+	} else {
+		r.skipPackage("internal/poll")
+	}
 	// The stock runtime tests need Go's atomic entry points and internal ABI types.
 	r.skipPackage("internal/runtime/atomic")
 	r.skipPackage("internal/runtime/maps")
@@ -512,7 +516,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		// Upstream reflect tests that depend on gc internals or unsupported reflect features.
 		"TestArrayOfDirectIface",
 		"TestCallReturnsEmpty",
-		"TestEmbeddedMethods",
 		"TestExported",
 		"TestFuncLayout",
 		"TestGCBits",
@@ -523,7 +526,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		"TestIssue80332Others",
 		"TestMapOfKeyUpdate",
 		"TestMethodCallValueCodePtr",
-		"TestNestedMethods",
 		"TestOffsetLock",
 		"TestStructOfDirectIface", // TinyGo stores small values inline in interfaces
 		"TestStructOfTooLarge",    // TinyGo stores type sizes in uint32

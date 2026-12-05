@@ -207,6 +207,7 @@ func TestCompiler(t *testing.T) {
 		{"zeromap.go", "", ""},
 		{"generics.go", "", ""},
 		{"large.go", "", ""},
+		{"memcmp.go", "", ""},
 		{"go1.20.go", "", ""},
 		{"go1.21.go", "", ""},
 		{"lenrange.go", "", ""},
@@ -682,11 +683,15 @@ func TestWrapperDebugInfo(t *testing.T) {
 		t.Error(err)
 	}
 
-	for _, name := range []string{
-		"(main.wrapperValue).get$bound",
-		"(main.wrapperValue).get$thunk",
-		"(*main.wrapperValue).get",
+	for _, test := range []struct {
+		name string
+		line uint
+	}{
+		{"(main.wrapperValue).get$bound", 5},
+		{"(main.getter).get$thunk", 9},
+		{"(*main.wrapperValue).get", 5},
 	} {
+		name := test.name
 		fn := mod.NamedFunction(name)
 		if fn.IsNil() {
 			t.Errorf("missing function %s", name)
@@ -697,8 +702,8 @@ func TestWrapperDebugInfo(t *testing.T) {
 			t.Errorf("%s has no subprogram", name)
 			continue
 		}
-		if line := sp.SubprogramLine(); line != 5 {
-			t.Errorf("%s subprogram line is %d, want 5", name, line)
+		if line := sp.SubprogramLine(); line != test.line {
+			t.Errorf("%s subprogram line is %d, want %d", name, line, test.line)
 		}
 		if file := sp.ScopeFile().FileFilename(); !strings.HasSuffix(file, "wrapper-debug.go") {
 			t.Errorf("%s subprogram file is %q", name, file)
@@ -1046,6 +1051,26 @@ func TestReflectMethodRetentionMarkers(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	shared := mod.NamedFunction("(reflect.Value).MethodByName")
+	if shared.IsNil() {
+		t.Fatal("missing shared MethodByName implementation")
+	}
+	for _, kind := range []string{"tinygo-reflect-method", "tinygo-reflect-method-names", "tinygo-reflect-makefunc"} {
+		if !shared.GetStringAttributeAtIndex(-1, kind).IsNil() {
+			t.Errorf("shared MethodByName implementation has %s", kind)
+		}
+	}
+	thunk := mod.NamedFunction("(reflect.Value).MethodByName$thunk")
+	if thunk.IsNil() {
+		t.Fatal("missing MethodByName method expression thunk")
+	}
+	if thunk.GetStringAttributeAtIndex(-1, "tinygo-reflect-method").IsNil() {
+		t.Error("MethodByName method expression thunk missing all-method marker")
+	}
+	if thunk.GetStringAttributeAtIndex(-1, "tinygo-reflect-makefunc").IsNil() {
+		t.Error("MethodByName method expression thunk missing bound-method adapter marker")
 	}
 
 	wrappers := 0

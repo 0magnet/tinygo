@@ -78,18 +78,6 @@ func malloc(size uintptr) unsafe.Pointer
 // parameter to C, for example.
 func exportedFuncPtr(fn func()) uintptr
 
-// Compare two same-size buffers for equality.
-func memequal(x, y unsafe.Pointer, n uintptr) bool {
-	for i := uintptr(0); i < n; i++ {
-		cx := *(*uint8)(unsafe.Add(x, i))
-		cy := *(*uint8)(unsafe.Add(y, i))
-		if cx != cy {
-			return false
-		}
-	}
-	return true
-}
-
 func nanotime() int64 {
 	return ticksToNanoseconds(ticks())
 }
@@ -134,19 +122,6 @@ func AddCleanup[T, S any](ptr *T, cleanup func(S), arg S) Cleanup {
 type Cleanup struct{}
 
 func (c Cleanup) Stop() {}
-
-//go:linkname registerWeakPointer weak.runtime_registerWeakPointer
-func registerWeakPointer(ptr unsafe.Pointer) unsafe.Pointer {
-	// TODO: unimplemented.
-	// I hope not implementing this won't break anything, like packages that
-	// expect weak pointers to be GC'd before they actually are.
-	return ptr
-}
-
-//go:linkname makeStrongFromWeak weak.runtime_makeStrongFromWeak
-func makeStrongFromWeak(ptr unsafe.Pointer) unsafe.Pointer {
-	return ptr
-}
 
 var godebugDefault string // set by the builder
 var godebugStartup string
