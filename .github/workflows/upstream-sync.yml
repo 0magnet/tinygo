@@ -1,13 +1,14 @@
-# Keep this fork current with tinygo-org/tinygo: once a day, merge upstream dev
-# into dev (which mirrors it) and into develop (which carries the 0magnet
-# changes), and push develop only when the merge is clean and the compiler's
-# own tests pass with it. A push to develop rebuilds the "toolchain" release.
+# Keep this fork current with tinygo-org/tinygo. Once a day, set dev to exactly
+# upstream dev, merge upstream dev into develop (which carries the 0magnet
+# changes on top), and push develop only when the merge is clean and the
+# compiler's own tests pass with it. A push to develop rebuilds the "toolchain"
+# release.
 #
 # Anything else (a conflict, a failing test, a rejected push) opens an issue,
 # or comments on the one already open, for a person or session to resolve.
 #
-# Scheduled runs use the workflow file on the default branch, dev, so that is
-# the copy that counts; develop carries the same file so the two do not drift.
+# Scheduled runs use the workflow file on the default branch, which is develop.
+# dev holds no fork commits, so this file lives only on develop.
 #
 # GitHub turns scheduled workflows off after 60 days without activity in the
 # repository; the pushes this makes count, but a quiet upstream does not.
@@ -68,25 +69,22 @@ jobs:
           n=$(git rev-list --count HEAD..upstream/dev)
           echo "upstream/dev is $n commits ahead of develop"
           echo "behind=$n" >> "$GITHUB_OUTPUT"
-          d=$(git rev-list --count origin/dev..upstream/dev)
-          echo "upstream/dev is $d commits ahead of dev"
-          echo "dev_behind=$d" >> "$GITHUB_OUTPUT"
-      # dev mirrors upstream and this file is all it adds, so it never waits on
-      # a develop conflict or test failure.
+          if [ "$(git rev-parse origin/dev)" = "$(git rev-parse upstream/dev)" ]; then
+            echo "dev_same=true" >> "$GITHUB_OUTPUT"
+          fi
+      # dev equals upstream dev exactly, so it never waits on a develop
+      # conflict or test failure. It is force pushed in case it ever diverged.
       - name: Push dev
         id: dev
-        if: ${{ !inputs.dry_run && steps.fetch.outputs.dev_behind != '0' }}
+        if: ${{ !inputs.dry_run && steps.fetch.outputs.dev_same != 'true' }}
         run: |
-          git checkout -q -B dev origin/dev
-          git merge --no-edit -m "Merge remote-tracking branch 'upstream/dev' into dev" upstream/dev
-          if [ "$HAS_SYNC_TOKEN" != true ] && ! git diff --quiet origin/dev HEAD -- .github/workflows; then
-            git diff --name-only origin/dev HEAD -- .github/workflows > "$RUNNER_TEMP/workflows-dev.txt"
+          if [ "$HAS_SYNC_TOKEN" != true ] && ! git diff --quiet origin/dev upstream/dev -- .github/workflows; then
+            git diff --name-only origin/dev upstream/dev -- .github/workflows > "$RUNNER_TEMP/workflows-dev.txt"
             echo "::warning::dev not pushed, the workflow token cannot change $(paste -sd' ' "$RUNNER_TEMP/workflows-dev.txt")"
             echo "waiting=dev" >> "$GITHUB_OUTPUT"
           else
-            git push origin dev
+            git push --force origin upstream/dev:refs/heads/dev
           fi
-          git checkout -q develop
       - name: Merge upstream into develop
         if: steps.fetch.outputs.behind != '0'
         run: |
@@ -144,7 +142,11 @@ jobs:
           files=$(sort -u "$RUNNER_TEMP"/workflows-*.txt | sed 's/.*/`&`/' | paste -sd, -)
           body="The [upstream sync]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) did not push its merge of tinygo-org/tinygo dev to: $WAITING. The merge changes $files, which the workflow token cannot push. Push it by hand from a clone with an upstream remote, or add a SYNC_TOKEN secret that can write workflows."
           for b in $WAITING; do
-            body="$body"$'\n\n'"\`git fetch upstream dev && git checkout $b && git pull --ff-only origin $b && git merge --no-edit upstream/dev && git push origin $b\`"
+            if [ "$b" = dev ]; then
+              body="$body"$'\n\n'"\`git fetch upstream dev && git push --force origin upstream/dev:refs/heads/dev\`"
+            else
+              body="$body"$'\n\n'"\`git fetch upstream dev && git checkout $b && git pull --ff-only origin $b && git merge --no-edit upstream/dev && git push origin $b\`"
+            fi
           done
           n=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
           if [ -n "$n" ]; then
