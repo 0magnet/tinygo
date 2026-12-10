@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"sort"
 
+	"github.com/tinygo-org/tinygo/compileopts"
 	"github.com/tinygo-org/tinygo/internal/llvmutil"
 	"golang.org/x/tools/go/ssa"
 	"tinygo.org/x/go-llvm"
@@ -21,13 +22,10 @@ const maxDirectAggregateValues = 64
 const maxStackCapAggregateValues = 1024
 
 // Each expanded value is a separate move, so a [33]byte argument takes 33.
-// Use this lower limit for values that fit on the stack of a large stack target,
-// as anything else would go to the heap. See compileopts.Config.MaxStackAlloc.
-const (
-	maxDirectAggregateValuesLargeStack = 16
-	minLargeStackSize                  = 16 * 1024
-	maxLargeStackIndirectSize          = 1024
-)
+// Use this lower limit on large stacks for values that fit in MaxStackAlloc,
+// as larger temporaries would go to the heap. Small stacks keep the higher
+// limit, as the copies make code for microcontrollers larger.
+const maxDirectAggregateValuesOnStack = 16
 
 // The WebAssembly JavaScript API limits function types to 1000 parameters.
 // Apply the same internal ABI cap on every target.
@@ -198,9 +196,9 @@ func (c *context) isIndirectAggregate(typ llvm.Type) bool {
 	if aggregateValueCountExceeds(typ, maxDirectAggregateValues) {
 		return true
 	}
-	return c.DefaultStackSize >= minLargeStackSize &&
-		aggregateValueCountExceeds(typ, maxDirectAggregateValuesLargeStack) &&
-		c.targetData.TypeAllocSize(typ) <= maxLargeStackIndirectSize
+	return c.DefaultStackSize >= compileopts.LargeStackSize &&
+		aggregateValueCountExceeds(typ, maxDirectAggregateValuesOnStack) &&
+		c.targetData.TypeAllocSize(typ) <= c.MaxStackAlloc
 }
 
 func aggregateValueCountExceeds(typ llvm.Type, limit uint64) bool {

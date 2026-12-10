@@ -14,3 +14,4 @@ method: 8 3
 method: 4 3
 method: 10 3
 method value: 5 4
+copies: 20

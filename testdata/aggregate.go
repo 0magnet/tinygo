@@ -94,6 +94,25 @@ func viaInterface(i keyer, k key) key {
 	return i.apply(k, 2)
 }
 
+type blob [250]int32
+
+//go:noinline
+func useBlob(b blob) int32 {
+	return b[0] + b[249]
+}
+
+// Each copy of *p needs a stack slot only during its call. If the copies do not
+// share one, this overflows a 16KiB goroutine stack.
+//
+//go:noinline
+func manyBlobs(p *blob) int32 {
+	s := useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p)
+	s += useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p)
+	s += useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p)
+	s += useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p) + useBlob(*p)
+	return s
+}
+
 func main() {
 	a, b := mk(1), mk(9)
 
@@ -160,4 +179,12 @@ func main() {
 
 	apply := keyer(exported{add: 1}).apply
 	println("method value:", apply(a, 3)[3], a[3])
+
+	sums := make(chan int32)
+	go func() {
+		var bl blob
+		bl[0] = 1
+		sums <- manyBlobs(&bl)
+	}()
+	println("copies:", <-sums)
 }

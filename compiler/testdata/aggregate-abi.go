@@ -10,8 +10,8 @@ type budgetAggregate [63]int32
 
 type smallBudgetAggregate [55]int32
 
-// On a target with a large stack, aggregates over 16 values that fit in 1 KiB
-// are passed by pointer.
+// On a target with a large stack, aggregates over 16 values that fit in
+// MaxStackAlloc are passed by pointer.
 type largeStackDirectAggregate [16]int32
 
 type largeStackSplitAggregate [17]int32

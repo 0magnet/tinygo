@@ -1994,7 +1994,7 @@ func (c *context) getInterfaceInvokeWrapper(fn *ssa.Function, llvmFnType llvm.Ty
 				count += param.leafCount
 			}
 			if count > maxFunctionParams {
-				abiError = fmt.Sprintf("exported method %s with an aggregate parameter passed indirectly by the internal ABI cannot be called through an interface", fn.RelString(nil))
+				abiError = fmt.Sprintf("exported method %s has too many parameters to be called through an interface", fn.RelString(nil))
 			}
 		}
 		if abiError != "" {
