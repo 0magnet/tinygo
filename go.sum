@@ -102,3 +102,7 @@ tinygo.org/x/espflasher v0.10.0 h1:CwWyP6Gg5dWg1aGvryYvdcUf+jBZ+BmVLzrezlrBXqM=
 tinygo.org/x/espflasher v0.10.0/go.mod h1:YLkCtOCz6gdrbueTi6uZbGPSYduTYt62JdNGmiGxgc0=
 tinygo.org/x/go-llvm v0.0.0-20261202091647-e97b59c556b6 h1:/BvZsnfV9B8svXfQViZxvL820sgKEI44uUhEX38FwM4=
 tinygo.org/x/go-llvm v0.0.0-20261202091647-e97b59c556b6/go.mod h1:vYLfHvasy6TN/GNmqhKeUuj5eT06w8a4DYOKciX7KCY=
+github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
+github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
+github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
+github.com/rogpeppe/go-internal v1.16.0/go.mod h1:DrUVZyrJU+txYW5/1kwtXQSMFio52ZOxX7yM1VHvnxs=

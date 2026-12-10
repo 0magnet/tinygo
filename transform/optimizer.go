@@ -78,10 +78,6 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		return errs
 	}
 
-	if config.Options.PrintBounds != nil {
-		protectBoundsPanics(mod)
-	}
-
 	// run a check of all of our code
 	if config.VerifyIR() {
 		errs := ircheck.Module(mod)
@@ -128,10 +124,14 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		return errs
 	}
 
-	if speedLevel > 0 {
-		// After interfaces are lowered, there are many more opportunities for
-		// interprocedural optimizations. To get them to work, function
-		// attributes have to be updated first.
+	// Update capture attributes after interface lowering so OptimizeAllocs
+	// can use them at every optimization level.
+	switch speedLevel {
+	case 0: // -opt=0
+		if err := mod.RunPasses("function-attrs", llvm.TargetMachine{}, opts); err != nil {
+			return []error{fmt.Errorf("could not run function-attrs: %w", err)}
+		}
+	default:
 		blockGlobalAllocPromotion(mod)
 		err := mod.RunPasses(prepPasses, llvm.TargetMachine{}, opts)
 		removeGlobalAllocPromotionMarker(mod)
@@ -159,18 +159,17 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		},
 	)
 
-	if speedLevel > 0 {
-		OptimizeStringToBytes(mod)
-		OptimizeStringFromBytes(mod)
-		OptimizeStringEqual(mod)
-	}
-
-	if speedLevel == 0 {
+	switch speedLevel {
+	case 0: // -opt=0
 		// Clean up some leftover symbols of the previous transformations.
 		err := mod.RunPasses("globaldce", llvm.TargetMachine{}, opts)
 		if err != nil {
 			return []error{fmt.Errorf("could not build pass pipeline: %w", err)}
 		}
+	default:
+		OptimizeStringToBytes(mod)
+		OptimizeStringFromBytes(mod)
+		OptimizeStringEqual(mod)
 	}
 
 	if speedLevel > 0 && config.PanicUnwind() == "asyncify" {
@@ -245,6 +244,9 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	}
 
 	hasGCPass := MakeGCStackSlots(mod)
+	if config.ShadowStack() && MakeShadowFrames(mod) {
+		hasGCPass = true
+	}
 	if hasGCPass {
 		if err := llvm.VerifyModule(mod, llvm.PrintMessageAction); err != nil {
 			return []error{errors.New("GC pass caused a verification failure")}

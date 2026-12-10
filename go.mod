@@ -12,6 +12,7 @@ require (
 	github.com/marcinbor85/gohex v0.1.0
 	github.com/mattn/go-colorable v0.1.16
 	github.com/mattn/go-tty v0.0.8
+	github.com/rogpeppe/go-internal v1.16.0
 	github.com/sigurn/crc16 v0.0.0-20240131213347-83fcde1e29d1
 	github.com/tetratelabs/wazero v1.12.0
 	go.bug.st/serial v1.8.0

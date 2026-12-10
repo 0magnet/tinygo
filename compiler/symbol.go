@@ -100,6 +100,9 @@ const (
 // getFunction returns the LLVM function for the given *ssa.Function, creating
 // it if needed. It can later be filled with context.createFunction().
 func (c *context) getFunction(fn *ssa.Function) (llvm.Type, llvm.Value) {
+	if methodExpr := c.getMethodExpressionFunction(fn); !methodExpr.IsNil() {
+		return methodExpr.GlobalValueType(), methodExpr
+	}
 	info := c.getFunctionInfo(fn)
 	llvmFn := c.mod.NamedFunction(info.linkName)
 	if !llvmFn.IsNil() {
@@ -169,6 +172,9 @@ func (c *context) getFunction(fn *ssa.Function) (llvm.Type, llvm.Value) {
 			attr := c.ctx.CreateStringAttribute("no-prototype", "")
 			llvmFn.AddFunctionAttr(attr)
 		}
+	}
+	if info.isNoHeap() {
+		llvmFn.AddFunctionAttr(c.ctx.CreateStringAttribute(llvmutil.NoHeapAttrName, ""))
 	}
 	c.addStandardDeclaredAttributes(llvmFn)
 
@@ -414,18 +420,42 @@ func (c *context) canonicalFunctionName(f *ssa.Function) string {
 		for i, ta := range typeArgs {
 			parts[i], _ = c.getTypeCodeName(ta)
 		}
-		name = f.Origin().RelString(nil) + "[" + strings.Join(parts, ",") + "]"
+		args := "[" + strings.Join(parts, ",") + "]"
+		if origin := f.Origin(); origin != nil {
+			name = origin.RelString(nil) + args
+		} else {
+			name = c.genericMethodWrapperName(f, args)
+		}
 	} else if recv := f.Signature.Recv(); recv != nil && f.Synthetic != "" {
 		t := types.Unalias(recv.Type())
 		if ptr, ok := t.(*types.Pointer); ok {
 			t = types.Unalias(ptr.Elem())
 		}
-		if named, ok := t.(*types.Named); ok && named.TypeArgs().Len() != 0 {
-			receiver, _ := c.getTypeCodeName(recv.Type())
-			name = "(" + receiver + ")." + f.Name()
+		if named, ok := t.(*types.Named); ok {
+			receiver, isLocal := c.getTypeCodeName(recv.Type())
+			if isLocal || named.TypeArgs().Len() != 0 {
+				name = "(" + receiver + ")." + f.Name()
+			}
 		}
 	}
 	return name + methodPackageQualifier(f)
+}
+
+// genericMethodWrapperName names a $bound or $thunk wrapper of a generic
+// method instance, which has type arguments but no origin function.
+func (c *context) genericMethodWrapperName(f *ssa.Function, args string) string {
+	var recv types.Type
+	suffix := ""
+	switch {
+	case strings.HasSuffix(f.Name(), "$bound"):
+		recv, suffix = f.FreeVars[0].Type(), "$bound"
+	case strings.HasSuffix(f.Name(), "$thunk"):
+		recv, suffix = f.Signature.Params().At(0).Type(), "$thunk"
+	default:
+		return f.RelString(nil)
+	}
+	receiver, _ := c.getTypeCodeName(recv)
+	return "(" + receiver + ")." + f.Object().Name() + args + suffix
 }
 
 // methodPackageQualifier adds the declaring package to an unexported method
@@ -752,6 +782,19 @@ func (c *context) checkWasmImportExport(f *ssa.Function, pragma string) {
 // This previously reflected the additional restrictions documented here:
 // https://github.com/golang/go/issues/59149
 func (c *context) isValidWasmType(typ types.Type, site wasmSite) bool {
+	return c.isValidWasmTypeRec(typ, site, map[*types.Named]bool{})
+}
+
+// isValidWasmTypeRec is isValidWasmType with the set of named types being
+// checked. A type that refers to itself is valid if the rest of it is.
+func (c *context) isValidWasmTypeRec(typ types.Type, site wasmSite, visiting map[*types.Named]bool) bool {
+	if named, ok := types.Unalias(typ).(*types.Named); ok {
+		if visiting[named] {
+			return true
+		}
+		visiting[named] = true
+		defer delete(visiting, named)
+	}
 	switch typ := typ.Underlying().(type) {
 	case *types.Basic:
 		switch typ.Kind() {
@@ -770,7 +813,7 @@ func (c *context) isValidWasmType(typ types.Type, site wasmSite) bool {
 			return site == siteParam || site == siteIndirect
 		}
 	case *types.Array:
-		return site == siteIndirect && c.isValidWasmType(typ.Elem(), siteIndirect)
+		return site == siteIndirect && c.isValidWasmTypeRec(typ.Elem(), siteIndirect, visiting)
 	case *types.Struct:
 		if site != siteIndirect {
 			return false
@@ -792,13 +835,13 @@ func (c *context) isValidWasmType(typ types.Type, site wasmSite) bool {
 				hasHostLayout = true
 				continue
 			}
-			if !c.isValidWasmType(ftyp, siteIndirect) {
+			if !c.isValidWasmTypeRec(ftyp, siteIndirect, visiting) {
 				return false
 			}
 		}
 		return hasHostLayout
 	case *types.Pointer:
-		return c.isValidWasmType(typ.Elem(), siteIndirect)
+		return c.isValidWasmTypeRec(typ.Elem(), siteIndirect, visiting)
 	}
 	return false
 }
@@ -891,13 +934,17 @@ func (c *context) addStandardDefinedAttributes(llvmFn llvm.Value) {
 }
 
 // hasFramePointers reports whether functions keep a frame pointer, so that
-// perf and other frame pointer unwinders can walk native Linux stacks.
+// profilers can walk native stacks on Linux and macOS.
 func (c *context) hasFramePointers() bool {
 	parts := strings.Split(c.Triple, "-")
-	if len(parts) < 3 || parts[2] != "linux" {
+	if len(parts) < 3 {
 		return false
 	}
-	return parts[0] == "x86_64" || parts[0] == "aarch64"
+	switch parts[0] {
+	case "x86_64", "aarch64", "arm64":
+		return parts[2] == "linux" || strings.HasPrefix(parts[2], "macos") || parts[2] == "darwin"
+	}
+	return false
 }
 
 // addStandardAttributes adds all attributes added to defined functions.

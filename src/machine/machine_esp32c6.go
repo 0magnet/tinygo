@@ -4,8 +4,6 @@ package machine
 
 import (
 	"device/esp"
-	"device/riscv"
-	"errors"
 	"runtime/interrupt"
 	"runtime/volatile"
 	"sync"
@@ -13,6 +11,9 @@ import (
 )
 
 const deviceName = esp.Device
+
+// The app image header is at the start of flash.
+const flashImageOffset = 0
 const maxPin = 31
 const cpuInterruptFromPin = 6
 
@@ -22,6 +23,14 @@ const (
 	cpuInterruptFromUART0 = 13
 	cpuInterruptFromUART1 = 14
 )
+
+// The interrupt matrix takes the CPU interrupt number.
+const cpuInterruptMapOffset = 0
+
+// interruptMap returns the interrupt matrix register of an interrupt source.
+func interruptMap(irq int) *volatile.Register32 {
+	return &esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[irq]
+}
 
 // CPUFrequency returns the current CPU frequency of the chip.
 // Currently it is a fixed frequency but it may allow changing in the future.
@@ -270,7 +279,7 @@ var (
 )
 
 func setupPinInterrupt() error {
-	interruptMapCore0(esp.IRQ_GPIO).Set(cpuInterruptFromPin)
+	esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_GPIO].Set(cpuInterruptFromPin)
 	return interrupt.New(cpuInterruptFromPin, func(interrupt.Interrupt) {
 		status := esp.GPIO.STATUS.Get()
 		// Clear before processing so new edges during callbacks are not lost.
@@ -283,45 +292,21 @@ func setupPinInterrupt() error {
 	}).Enable()
 }
 
-func init() {
-	UART0.interrupt = interrupt.New(cpuInterruptFromUART0, _UART0.serveInterrupt)
-	UART1.interrupt = interrupt.New(cpuInterruptFromUART1, _UART1.serveInterrupt)
-}
-
-var (
-	DefaultUART = UART0
-
-	UART0  = &_UART0
-	_UART0 = UART{Bus: esp.UART0, Buffer: NewRingBuffer()}
-	UART1  = &_UART1
-	_UART1 = UART{Bus: esp.UART1, Buffer: NewRingBuffer()}
-
-	errSamePins         = errors.New("UART: invalid pin combination")
-	errWrongUART        = errors.New("UART: unsupported UARTn")
-	errWrongBitSize     = errors.New("UART: invalid data size")
-	errWrongStopBitSize = errors.New("UART: invalid bit size")
-)
-
 const uartClockFreq = 80_000_000 // PLL_F80M_CLK, PCR SCLK_SEL 1. See ESP-IDF hal/esp32c6/include/hal/uart_ll.h uart_ll_set_sclk.
-
-type registerSet struct {
-	cpuInterrupt     uint32
-	interruptMapReg  *volatile.Register32
-	gpioMatrixSignal uint32
-}
+const uartSclkSel = 1
 
 func busFor(bus *esp.UART_Type) registerSet {
 	switch bus {
 	case esp.UART0:
 		return registerSet{
 			cpuInterrupt:     cpuInterruptFromUART0,
-			interruptMapReg:  interruptMapCore0(esp.IRQ_UART0),
+			interruptMapReg:  &esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_UART0],
 			gpioMatrixSignal: 6,
 		}
 	case esp.UART1:
 		return registerSet{
 			cpuInterrupt:     cpuInterruptFromUART1,
-			interruptMapReg:  interruptMapCore0(esp.IRQ_UART1),
+			interruptMapReg:  &esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_UART1],
 			gpioMatrixSignal: 9,
 		}
 	default:
@@ -329,126 +314,7 @@ func busFor(bus *esp.UART_Type) registerSet {
 	}
 }
 
-func (uart *UART) configure(config UARTConfig, regs registerSet) error {
-	// - disable TX/RX clock to make sure the UART transmitter or receiver is not at work during configuration
-	uart.Bus.SetCLK_CONF_TX_SCLK_EN(0)
-	uart.Bus.SetCLK_CONF_RX_SCLK_EN(0)
-
-	// reset divisor of the divider via UART_SCLK_DIV_NUM, UART_SCLK_DIV_A, and UART_SCLK_DIV_B
-	uart.Bus.SetCLK_CONF_SCLK_DIV_NUM(0)
-	uart.Bus.SetCLK_CONF_SCLK_DIV_A(0)
-	uart.Bus.SetCLK_CONF_SCLK_DIV_B(0)
-
-	uart.SetBaudRate(config.BaudRate)
-	uart.setFormat(defaultDataBits, defaultStopBit, defaultParity)
-
-	// - set UART mode
-	uart.Bus.SetRS485_CONF_RS485_EN(0)
-	uart.Bus.SetRS485_CONF_RS485TX_RX_EN(0)
-	uart.Bus.SetRS485_CONF_RS485RXBY_TX_EN(0)
-	uart.Bus.SetCONF0_IRDA_EN(0)
-	// - disable hw-flow control
-	uart.Bus.SetCONF0_TX_FLOW_EN(0)
-
-	// synchronize values into Core Clock
-	uart.Bus.SetREG_UPDATE(1)
-
-	uart.setupPins(config, regs)
-	uart.configureInterrupt(regs)
-	uart.enableTransmitter()
-	uart.enableReceiver()
-
-	// Start TX/RX
-	uart.Bus.SetCLK_CONF_TX_SCLK_EN(1)
-	uart.Bus.SetCLK_CONF_RX_SCLK_EN(1)
-	return nil
-}
-
-// uartSync copies the configuration registers into the UART core clock domain.
-// See ESP-IDF hal/esp32c6/include/hal/uart_ll.h uart_ll_update.
-func uartSync(bus *esp.UART_Type) {
-	bus.SetREG_UPDATE(1)
-	for bus.GetREG_UPDATE() != 0 {
-	}
-}
-
-func (uart *UART) setFormat(dataBits, stopBits int, parity UARTParity) {
-	// - data length
-	uart.Bus.SetCONF0_BIT_NUM(uint32(dataBits - 5))
-	// - stop bit
-	uart.Bus.SetCONF0_STOP_BIT_NUM(uint32(stopBits))
-	// - parity check
-	switch parity {
-	case ParityNone:
-		uart.Bus.SetCONF0_PARITY_EN(0)
-	case ParityEven:
-		uart.Bus.SetCONF0_PARITY_EN(1)
-		uart.Bus.SetCONF0_PARITY(0)
-	case ParityOdd:
-		uart.Bus.SetCONF0_PARITY_EN(1)
-		uart.Bus.SetCONF0_PARITY(1)
-	}
-}
-
-func initUARTClock(bus *esp.UART_Type, regs registerSet) {
-	// The core reset below drops whatever the ROM is still sending, so let it drain.
-	clocked := (bus == esp.UART0 && esp.PCR.GetUART0_CONF_UART0_CLK_EN() != 0) ||
-		(bus == esp.UART1 && esp.PCR.GetUART1_CONF_UART1_CLK_EN() != 0)
-	for clocked && (bus.GetSTATUS_TXFIFO_CNT() != 0 || bus.GetFSM_STATUS_ST_UTX_OUT() != 0) {
-	}
-	// On ESP32-C6, UART clock is controlled via PCR (Peripheral Clock Reset).
-	switch bus {
-	case esp.UART0:
-		esp.PCR.SetUART0_CONF_UART0_CLK_EN(1)
-		esp.PCR.SetUART0_CONF_UART0_RST_EN(0) // ensure not in reset
-		bus.SetCLK_CONF_RST_CORE(1)
-		esp.PCR.SetUART0_CONF_UART0_RST_EN(1)
-		esp.PCR.SetUART0_CONF_UART0_RST_EN(0)
-		bus.SetCLK_CONF_RST_CORE(0)
-		esp.PCR.SetUART0_SCLK_CONF_UART0_SCLK_SEL(1)
-		esp.PCR.SetUART0_SCLK_CONF_UART0_SCLK_DIV_NUM(0)
-		esp.PCR.SetUART0_SCLK_CONF_UART0_SCLK_DIV_A(0)
-		esp.PCR.SetUART0_SCLK_CONF_UART0_SCLK_DIV_B(0)
-	case esp.UART1:
-		esp.PCR.SetUART1_CONF_UART1_CLK_EN(1)
-		esp.PCR.SetUART1_CONF_UART1_RST_EN(0)
-		bus.SetCLK_CONF_RST_CORE(1)
-		esp.PCR.SetUART1_CONF_UART1_RST_EN(1)
-		esp.PCR.SetUART1_CONF_UART1_RST_EN(0)
-		bus.SetCLK_CONF_RST_CORE(0)
-		esp.PCR.SetUART1_SCLK_CONF_UART1_SCLK_SEL(1)
-		esp.PCR.SetUART1_SCLK_CONF_UART1_SCLK_DIV_NUM(0)
-		esp.PCR.SetUART1_SCLK_CONF_UART1_SCLK_DIV_A(0)
-		esp.PCR.SetUART1_SCLK_CONF_UART1_SCLK_DIV_B(0)
-	}
-	// wait for Core Clock to ready for configuration
-	for bus.GetREG_UPDATE() > 0 {
-		riscv.Asm("nop")
-	}
-}
-
-func (uart *UART) SetBaudRate(baudRate uint32) {
-	clk_div, sclk_div := uartDividers(baudRate)
-	uart.Bus.SetCLKDIV(clk_div >> 4)
-	uart.Bus.SetCLKDIV_FRAG(clk_div & 0xf)
-	// On C6, the SCLK divisor is in the PCR register.
-	switch uart.Bus {
-	case esp.UART0:
-		esp.PCR.SetUART0_SCLK_CONF_UART0_SCLK_DIV_NUM(sclk_div - 1)
-	case esp.UART1:
-		esp.PCR.SetUART1_SCLK_CONF_UART1_SCLK_DIV_NUM(sclk_div - 1)
-	}
-}
-
 func uartEnableTX(pin Pin) {}
-
-func uartSetTXFIFORST(bus *esp.UART_Type, value uint32) {
-	bus.SetCONF0_TXFIFO_RST(value)
-}
-
-func uartSetRXFIFORST(bus *esp.UART_Type, value uint32) {
-	bus.SetCONF0_RXFIFO_RST(value)
-}
 
 // GetRNG returns 32-bit random numbers from the ESP32-C6 true random number generator.
 // The noise sources are RC_FAST_CLK and the SAR ADC, ESP32-C6 TRM v1.1 chapter 22.

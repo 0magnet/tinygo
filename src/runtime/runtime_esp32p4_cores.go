@@ -7,9 +7,7 @@ import (
 	"device/riscv"
 	"internal/task"
 	"runtime/interrupt"
-	"runtime/volatile"
 	"sync/atomic"
-	"unsafe"
 )
 
 // CPU interrupt line for the FROM_CPU software interrupts, on both cores.
@@ -24,9 +22,9 @@ var crossCoreInterrupt interrupt.Interrupt
 // Set (1) or clear (0) the FROM_CPU interrupt of the given core.
 func signalCore(core, value uint32) {
 	if core == 0 {
-		esp.HP_SYS.CPU_INTR_FROM_CPU_0.Set(value)
+		esp.HP_SYS.CPU_INTR_FROM_CPU0.Set(value)
 	} else {
-		esp.HP_SYS.CPU_INTR_FROM_CPU_1.Set(value)
+		esp.HP_SYS.CPU_INTR_FROM_CPU1.Set(value)
 	}
 }
 
@@ -48,11 +46,11 @@ func crossCoreHandler(interrupt.Interrupt) {
 }
 
 // CPU interrupt line that core 1 asked core 0 to enable, or 0.
-var core0EnableRequest atomic.Uint32
+var core0EnableRequest atomic.Uintptr
 
 // Enable a CPU interrupt line on core 0. Called by interrupt.Enable on core 1,
 // which must have interrupts enabled so the GC can still pause it.
-func enableInterruptOnCore0(num uint32) {
+func enableInterruptOnCore0(num uintptr) {
 	for !core0EnableRequest.CompareAndSwap(0, num) {
 		spinLoopWait()
 	}
@@ -63,15 +61,15 @@ func enableInterruptOnCore0(num uint32) {
 }
 
 //go:linkname interruptEnableLocal runtime/interrupt.enableLocal
-func interruptEnableLocal(num uint32)
+func interruptEnableLocal(num uintptr)
 
 // Route the FROM_CPU interrupt of the calling core and enable it.
 func initCrossCoreInterrupt(core uint32) {
 	// The interrupt matrix takes the CLIC source number.
 	if core == 0 {
-		interruptMapCore0(irqFromCPUIntr0).Set(crossCoreCPUInterrupt + clicExtIntrNumOffset)
+		esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_FROM_CPU_INTR0].Set(crossCoreCPUInterrupt + clicExtIntrNumOffset)
 	} else {
-		interruptMapCore1(irqFromCPUIntr1).Set(crossCoreCPUInterrupt + clicExtIntrNumOffset)
+		esp.INTERRUPT_CORE1.CORE_1_INTR_MAP[esp.IRQ_FROM_CPU_INTR1].Set(crossCoreCPUInterrupt + clicExtIntrNumOffset)
 	}
 	signalCore(core, 0)
 	if core == 0 {
@@ -147,17 +145,4 @@ func gcInterruptHandler(core uint32) {
 
 	// Signal we received the signal and are going to exit the interrupt.
 	gcScanState.Add(1)
-}
-
-// Interrupt sources of the FROM_CPU interrupts, from ETS_FROM_CPU_INTR0_SOURCE
-// in ESP-IDF components/soc/esp32p4/include/soc/interrupts.h.
-const (
-	irqFromCPUIntr0 = 79
-	irqFromCPUIntr1 = 80
-)
-
-// interruptMapCore1 returns the interrupt matrix register of core 1 for
-// interrupt source irq.
-func interruptMapCore1(irq int) *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.INTERRUPT_CORE1.LP_RTC_INT_MAP), irq*4))
 }

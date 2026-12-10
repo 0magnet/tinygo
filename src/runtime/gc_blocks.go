@@ -412,9 +412,12 @@ func initHeap() {
 
 // setHeapEnd is called to expand the heap. The heap can only grow, not shrink.
 // Also, the heap should grow substantially each time otherwise growing the heap
-// will be expensive.
+// will be expensive. The caller holds gcLock, except on unicore targets where
+// it is a no-op.
 func setHeapEnd(newHeapEnd uintptr) {
 	if gcAsserts && newHeapEnd <= heapEnd {
+		// Printing the message can allocate, so do not hold the lock.
+		gcLock.Unlock()
 		runtimeFatal("gc: setHeapEnd didn't grow the heap")
 	}
 
@@ -438,6 +441,7 @@ func setHeapEnd(newHeapEnd uintptr) {
 	// should be used to avoid corruption.
 	// This assert checks whether that's true.
 	if gcAsserts && uintptr(metadataStart) < uintptr(oldMetadataStart)+oldMetadataSize {
+		gcLock.Unlock()
 		runtimeFatal("gc: heap did not grow enough at once")
 	}
 
@@ -512,6 +516,7 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 	// Update the total allocation counters.
 	gcTotalAlloc += uint64(rawSize)
 	gcMallocs++
+	sampled := memProfileEnabled && layout != memProfileTableLayout && memProfileCount(rawSize)
 
 	// Acquire a range of free blocks.
 	var ranGC bool
@@ -523,7 +528,7 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 			break
 		}
 
-		if !ranGC {
+		if !ranGC && gcInhibit == 0 {
 			// Run the collector and try again.
 			freeBytes := runGC()
 			ranGC = true
@@ -559,6 +564,8 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 			free, largest := freeRangeStats(false)
 			print("gc: oom need=", uint(neededBlocks), " free=", uint(free), " largest=", uint(largest), "\n")
 		}
+		// Printing the message can allocate, so do not hold the lock.
+		gcLock.Unlock()
 		runtimeFatal("out of memory")
 	}
 
@@ -585,6 +592,11 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 
 	// Clear the allocation body.
 	memzero(pointer, size)
+
+	if sampled {
+		// The stack walk in memProfileAlloc relies on this direct call.
+		memProfileAlloc(pointer, rawSize)
+	}
 
 	// Return a pointer to this allocation.
 	return pointer
@@ -637,6 +649,9 @@ func free(ptr unsafe.Pointer) {
 		gcLock.Unlock()
 		runtimeFatal("free: invalid pointer")
 	}
+	if memProfileSampled(lastBlock) {
+		memProfileFree(lastBlock)
+	}
 	setBlockStates(firstBlock, lastBlock+1, 0)
 	insertFreeRange(firstBlock.pointer(), uintptr(lastBlock-firstBlock+1))
 	gcLock.Unlock()
@@ -651,6 +666,9 @@ func freeTaskStack(addr uintptr) {
 		runtimeFatal("gc: freeing pointer inside allocation")
 	}
 	lastBlock := firstBlock.findHead()
+	if memProfileSampled(lastBlock) {
+		memProfileFree(lastBlock)
+	}
 	setBlockStates(firstBlock, lastBlock+1, 0)
 	insertFreeRange(ptr, uintptr(lastBlock-firstBlock+1))
 	gcLock.Unlock()
@@ -714,6 +732,10 @@ func runGC() (freeBytes uintptr) {
 		finishMark()
 	}
 
+	// Clear weak pointers to unreachable objects before scanFinalizers
+	// resurrects finalizable objects.
+	scanWeakHandles()
+
 	// Detect finalizable objects that became unreachable and queue their
 	// finalizers. This runs while the world is still stopped, after marking is
 	// complete and before sweep frees anything.
@@ -727,6 +749,10 @@ func runGC() (freeBytes uintptr) {
 	// the next collection cycle. This also rebuilds the free ranges list.
 	freeBytes = sweep()
 	gcLastLive = uint64(uintptr(metadataStart) - heapStart - freeBytes)
+
+	if memProfileEnabled {
+		memProfileFlush()
+	}
 
 	if gcDebugVerbose {
 		dumpHeap()
@@ -747,6 +773,40 @@ func runGC() (freeBytes uintptr) {
 	}
 
 	return
+}
+
+var (
+	weakHandleList *weakHandle
+	hasWeakHandles bool
+)
+
+func registerWeakHandle(h *weakHandle, ptr unsafe.Pointer) {
+	gcLock.Lock()
+	if isOnHeap(uintptr(ptr)) {
+		hasWeakHandles = true
+		h.next = weakHandleList
+		weakHandleList = h
+	}
+	gcLock.Unlock()
+}
+
+func scanWeakHandles() {
+	if !hasWeakHandles {
+		return
+	}
+	prev := &weakHandleList
+	for h := *prev; h != nil; {
+		next := h.next
+		addr := ^h.ptr
+		if blockFromAddr(addr).findHead().state() != blockStateMark {
+			h.ptr = 0
+			*prev = next
+			h.next = nil
+		} else {
+			prev = &h.next
+		}
+		h = next
+	}
 }
 
 // markRoots reads all pointers from start to end (exclusive) and if they look
@@ -901,6 +961,13 @@ func sweep() uintptr {
 			if block%blocksPerStateByte == 0 {
 				p := (*uint8)(unsafe.Add(metadataStart, (block-1)/blocksPerStateByte))
 				if !stateByteHasMark(*p) {
+					if memProfileEnabled && memProfileLive != 0 {
+						for b := block - blocksPerStateByte; b < block; b++ {
+							if memProfileSampled(b) && b.state() == blockStateHead {
+								memProfileFree(b)
+							}
+						}
+					}
 					*p = 0
 					block -= blocksPerStateByte
 					continue
@@ -910,6 +977,9 @@ func sweep() uintptr {
 				break
 			}
 			block--
+			if memProfileSampled(block) && block.state() == blockStateHead {
+				memProfileFree(block)
+			}
 			block.free()
 		}
 

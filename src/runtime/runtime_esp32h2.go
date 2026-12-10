@@ -10,7 +10,7 @@ import (
 const (
 	timerDivider = 4
 	nsPerTick    = 125
-	timerConfig  = esp.TIMG_T0CONFIG_EN | esp.TIMG_T0CONFIG_INCREASE | timerDivider<<esp.TIMG_T0CONFIG_DIVIDER_Pos
+	timerConfig  = esp.TIMG_T_CONFIG_EN | esp.TIMG_T_CONFIG_INCREASE | timerDivider<<esp.TIMG_T_CONFIG_DIVIDER_Pos
 )
 
 // This is the function called on startup after the flash (IROM/DROM) is
@@ -38,7 +38,7 @@ func main() {
 
 	// Disable super watchdog.
 	esp.LP_WDT.SWD_WPROTECT.Set(0x50D83AA1)
-	esp.LP_WDT.SWD_CONF.SetBits(1 << 30) // SWD_DISABLE bit
+	esp.LP_WDT.SWD_CONF.SetBits(esp.LP_WDT_SWD_CONF_SWD_DISABLE)
 
 	// Run CPU, AHB and APB at 32MHz from the XTAL. The field values are divider-1.
 	// See ESP-IDF esp_hw_support/port/esp32h2/rtc_clk.c rtc_clk_cpu_freq_to_xtal.
@@ -52,9 +52,9 @@ func main() {
 
 	// Use the 32MHz XTAL as the TIMG0 clock. 0 = XTAL, 1 = RC_FAST, 2 = PLL_F48M.
 	// See ESP-IDF esp_hal_timg/esp32h2/include/hal/timer_ll.h.
-	esp.PCR.SetTIMERGROUP0_CONF_TG0_CLK_EN(1)
-	esp.PCR.SetTIMERGROUP0_TIMER_CLK_CONF_TG0_TIMER_CLK_SEL(0)
-	esp.PCR.SetTIMERGROUP0_TIMER_CLK_CONF_TG0_TIMER_CLK_EN(1)
+	esp.PCR.TIMERGROUP[0].SetCONF_CLK_EN(1)
+	esp.PCR.TIMERGROUP[0].SetTIMER_CLK_CONF_TIMER_CLK_SEL(0)
+	esp.PCR.TIMERGROUP[0].SetTIMER_CLK_CONF_TIMER_CLK_EN(1)
 
 	clearbss()
 

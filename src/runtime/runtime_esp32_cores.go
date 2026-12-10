@@ -10,9 +10,9 @@ import (
 // Set (1) or clear (0) the FROM_CPU interrupt of the given core.
 func signalCore(core, value uint32) {
 	if core == 0 {
-		esp.DPORT.CPU_INTR_FROM_CPU_0.Set(value)
+		esp.DPORT.CPU_INTR_FROM_CPU0.Set(value)
 	} else {
-		esp.DPORT.CPU_INTR_FROM_CPU_1.Set(value)
+		esp.DPORT.CPU_INTR_FROM_CPU1.Set(value)
 	}
 }
 
@@ -20,8 +20,8 @@ func crossCoreChipHandler(core uint32) {
 }
 
 func initCore1() {
-	interruptMapCore0(esp.IRQ_FROM_CPU_INTR0).Set(crossCoreCPUInterrupt)
-	interruptMapCore1(esp.IRQ_FROM_CPU_INTR1).Set(crossCoreCPUInterrupt)
+	esp.DPORT.CORE_0_INTR_MAP[esp.IRQ_FROM_CPU_INTR0].Set(crossCoreCPUInterrupt)
+	esp.DPORT.CORE_1_INTR_MAP[esp.IRQ_FROM_CPU_INTR1].Set(crossCoreCPUInterrupt)
 	initCore1Cache()
 }
 

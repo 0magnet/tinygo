@@ -68,3 +68,24 @@ func (h *TimerHeap) Check() string {
 	}
 	return ""
 }
+
+func Semacquire(sema *uint32) {
+	semacquire(sema)
+}
+
+func Semrelease(sema *uint32) {
+	semrelease(sema)
+}
+
+func SemNwait(sema *uint32) uint32 {
+	return semroot(sema).nwait.Load()
+}
+
+func MapsGrow(m any, n int) {
+	maps_grow(m, n)
+}
+
+func MapBucketBits(m any) uint8 {
+	_, val := decomposeAny(m)
+	return (*hashmap)(val).bucketBits
+}

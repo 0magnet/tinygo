@@ -59,64 +59,37 @@ entry:
   %a = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %a, ptr nonnull %stackalloc, ptr undef) #4
   store float %a.X, ptr %a, align 4
-  %a.repack5 = getelementptr inbounds nuw i8, ptr %a, i32 4
-  store float %a.Y, ptr %a.repack5, align 4
+  %a.repack1 = getelementptr inbounds nuw i8, ptr %a, i32 4
+  store float %a.Y, ptr %a.repack1, align 4
   %b = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %b, ptr nonnull %stackalloc, ptr undef) #4
   store float %b.X, ptr %b, align 4
-  %b.repack7 = getelementptr inbounds nuw i8, ptr %b, i32 4
-  store float %b.Y, ptr %b.repack7, align 4
+  %b.repack3 = getelementptr inbounds nuw i8, ptr %b, i32 4
+  store float %b.Y, ptr %b.repack3, align 4
   call void @main.checkSize(i32 4, ptr undef) #4
   call void @main.checkSize(i32 8, ptr undef) #4
   %complit = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %complit, ptr nonnull %stackalloc, ptr undef) #4
-  br i1 false, label %deref.throw, label %deref.next
-
-deref.next:                                       ; preds = %entry
-  br i1 false, label %deref.throw, label %deref.next1
-
-deref.next1:                                      ; preds = %deref.next
-  br i1 false, label %deref.throw, label %store.next
-
-store.next:                                       ; preds = %deref.next1
   %0 = load float, ptr %a, align 4
   %1 = load float, ptr %b, align 4
   %2 = fadd float %0, %1
-  store float %2, ptr %complit, align 4
-  br i1 false, label %deref.throw, label %deref.next2
-
-deref.next2:                                      ; preds = %store.next
-  br i1 false, label %deref.throw, label %deref.next3
-
-deref.next3:                                      ; preds = %deref.next2
-  br i1 false, label %deref.throw, label %store.next4
-
-store.next4:                                      ; preds = %deref.next3
   %3 = getelementptr inbounds nuw i8, ptr %complit, i32 4
   %4 = getelementptr inbounds nuw i8, ptr %a, i32 4
   %5 = load float, ptr %4, align 4
   %6 = getelementptr inbounds nuw i8, ptr %b, i32 4
   %7 = load float, ptr %6, align 4
   %8 = fadd float %5, %7
+  store float %2, ptr %complit, align 4
   store float %8, ptr %3, align 4
-  %.unpack = load float, ptr %complit, align 4
-  %9 = insertvalue %"main.Point[float32]" poison, float %.unpack, 0
+  %9 = insertvalue %"main.Point[float32]" poison, float %2, 0
   %10 = insertvalue %"main.Point[float32]" %9, float %8, 1
   ret %"main.Point[float32]" %10
-
-deref.throw:                                      ; preds = %deref.next3, %deref.next2, %store.next, %deref.next1, %deref.next, %entry
-  br label %unwind.return
-
-unwind.return:                                    ; preds = %deref.throw
-  ret %"main.Point[float32]" undef
 }
 
 ; Function Attrs: allockind("alloc,zeroed") allocsize(0)
 declare noalias nonnull ptr @runtime.alloc(i32, ptr, ptr) #2
 
 declare void @main.checkSize(i32, ptr) #0
-
-declare void @runtime.nilPanic(ptr) #0
 
 ; Function Attrs: nounwind
 define linkonce_odr hidden %"main.Point[int]" @"main.Add[basic:int]"(i32 %a.X, i32 %a.Y, i32 %b.X, i32 %b.Y, ptr %context) unnamed_addr #1 {
@@ -125,56 +98,31 @@ entry:
   %a = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %a, ptr nonnull %stackalloc, ptr undef) #4
   store i32 %a.X, ptr %a, align 4
-  %a.repack5 = getelementptr inbounds nuw i8, ptr %a, i32 4
-  store i32 %a.Y, ptr %a.repack5, align 4
+  %a.repack1 = getelementptr inbounds nuw i8, ptr %a, i32 4
+  store i32 %a.Y, ptr %a.repack1, align 4
   %b = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %b, ptr nonnull %stackalloc, ptr undef) #4
   store i32 %b.X, ptr %b, align 4
-  %b.repack7 = getelementptr inbounds nuw i8, ptr %b, i32 4
-  store i32 %b.Y, ptr %b.repack7, align 4
+  %b.repack3 = getelementptr inbounds nuw i8, ptr %b, i32 4
+  store i32 %b.Y, ptr %b.repack3, align 4
   call void @main.checkSize(i32 4, ptr undef) #4
   call void @main.checkSize(i32 8, ptr undef) #4
   %complit = call align 4 dereferenceable(8) ptr @runtime.alloc(i32 8, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4
   call void @runtime.trackPointer(ptr nonnull %complit, ptr nonnull %stackalloc, ptr undef) #4
-  br i1 false, label %deref.throw, label %deref.next
-
-deref.next:                                       ; preds = %entry
-  br i1 false, label %deref.throw, label %deref.next1
-
-deref.next1:                                      ; preds = %deref.next
-  br i1 false, label %deref.throw, label %store.next
-
-store.next:                                       ; preds = %deref.next1
   %0 = load i32, ptr %a, align 4
   %1 = load i32, ptr %b, align 4
   %2 = add i32 %0, %1
-  store i32 %2, ptr %complit, align 4
-  br i1 false, label %deref.throw, label %deref.next2
-
-deref.next2:                                      ; preds = %store.next
-  br i1 false, label %deref.throw, label %deref.next3
-
-deref.next3:                                      ; preds = %deref.next2
-  br i1 false, label %deref.throw, label %store.next4
-
-store.next4:                                      ; preds = %deref.next3
   %3 = getelementptr inbounds nuw i8, ptr %complit, i32 4
   %4 = getelementptr inbounds nuw i8, ptr %a, i32 4
   %5 = load i32, ptr %4, align 4
   %6 = getelementptr inbounds nuw i8, ptr %b, i32 4
   %7 = load i32, ptr %6, align 4
   %8 = add i32 %5, %7
+  store i32 %2, ptr %complit, align 4
   store i32 %8, ptr %3, align 4
-  %.unpack = load i32, ptr %complit, align 4
-  %9 = insertvalue %"main.Point[int]" poison, i32 %.unpack, 0
+  %9 = insertvalue %"main.Point[int]" poison, i32 %2, 0
   %10 = insertvalue %"main.Point[int]" %9, i32 %8, 1
   ret %"main.Point[int]" %10
-
-deref.throw:                                      ; preds = %deref.next3, %deref.next2, %store.next, %deref.next1, %deref.next, %entry
-  br label %unwind.return
-
-unwind.return:                                    ; preds = %deref.throw
-  ret %"main.Point[int]" undef
 }
 
 declare void @main.checkBool(i1, ptr) #0

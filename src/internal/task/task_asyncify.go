@@ -156,6 +156,8 @@ func Pause() {
 
 // PanicUnwind starts an Asyncify unwind without pausing the task. A defer
 // frame stops the unwind before it reaches the scheduler.
+//
+//go:noheap
 func PanicUnwind() {
 	currentTask.state.panicCapturing = true
 	panicStackState.asyncifysp = currentTask.state.asyncifysp
@@ -180,6 +182,7 @@ func StopPanicUnwind(replay, target uintptr) {
 	panicStackState = stackState{}
 }
 
+//go:noheap
 func ClearPanicReplay() {
 	if currentTask == nil {
 		return
@@ -227,6 +230,7 @@ func (t *Task) Resume() {
 		saveStackPointer()
 	}
 	t.gcData.swap()
+	t.shadowData.swap()
 	currentTask = t
 	t.state.running = true
 	if !t.state.launched {
@@ -238,6 +242,7 @@ func (t *Task) Resume() {
 	t.state.running = false
 	currentTask = prevTask
 	t.gcData.swap()
+	t.shadowData.swap()
 	if uintptr(t.state.asyncifysp) > uintptr(t.state.csp) {
 		// The locals saved for this pause did not fit between the bottom of
 		// the stack and the frames above it, and overwrote some of them.
@@ -247,6 +252,7 @@ func (t *Task) Resume() {
 		releaseStack(t.state.stackBase, t.state.stackSize)
 		t.state = state{}
 		t.gcData = gcData{}
+		t.shadowData = shadowData{}
 		t.DeferFrame = nil
 	} else if t.state.finishing {
 		// The task is complete. Clear stale stack pointers and release its argument bundle.
@@ -266,4 +272,10 @@ func (*state) rewind()
 func OnSystemStack() bool {
 	// If there is not an active goroutine, then this must be running on the system stack.
 	return Current() == nil
+}
+
+// StackTop returns the end of the current goroutine's stack. Call it only when
+// not on the system stack.
+func StackTop() uintptr {
+	return currentTask.state.stackEnd
 }

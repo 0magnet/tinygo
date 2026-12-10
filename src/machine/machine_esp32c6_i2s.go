@@ -5,8 +5,6 @@ package machine
 import (
 	"device/esp"
 	"runtime/interrupt"
-	"runtime/volatile"
-	"unsafe"
 )
 
 // GPIO matrix signals (IDF soc/esp32c6/include/soc/gpio_sig_map.h).
@@ -21,29 +19,26 @@ const (
 
 const cpuInterruptFromI2S = 11
 
-// Interrupt bits from IDF soc/esp32c6/include/soc/gdma_struct.h.
 const (
-	gdmaOutEOF   = 1 << 1
-	gdmaInSucEOF = 1 << 1
+	gdmaOutEOF   = esp.DMA_OUT_INT_CH_RAW_OUT_EOF
+	gdmaInSucEOF = esp.DMA_IN_INT_CH_RAW_IN_SUC_EOF
 )
 
-// The generated DMA_Type puts OUT_CONF0_CH0 at 0x190, but it is at 0xD0
-// (IDF soc/esp32c6/include/soc/gdma_reg.h line 1650).
 var i2sGDMARegs = i2sGDMA{
-	outConf0:   (*volatile.Register32)(unsafe.Add(unsafe.Pointer(esp.DMA), 0xD0)),
-	outLink:    &esp.DMA.OUT_LINK_CH0,
-	outPeriSel: &esp.DMA.OUT_PERI_SEL_CH0,
-	outIntEna:  &esp.DMA.OUT_INT_ENA_CH0,
-	outIntClr:  &esp.DMA.OUT_INT_CLR_CH0,
-	outIntSt:   &esp.DMA.OUT_INT_ST_CH0,
-	outEOFAddr: &esp.DMA.OUT_EOF_DES_ADDR_CH0,
-	inConf0:    &esp.DMA.IN_CONF0_CH0,
-	inLink:     &esp.DMA.IN_LINK_CH0,
-	inPeriSel:  &esp.DMA.IN_PERI_SEL_CH0,
-	inIntEna:   &esp.DMA.IN_INT_ENA_CH0,
-	inIntClr:   &esp.DMA.IN_INT_CLR_CH0,
-	inIntSt:    &esp.DMA.IN_INT_ST_CH0,
-	inEOFAddr:  &esp.DMA.IN_SUC_EOF_DES_ADDR_CH0,
+	outConf0:   &esp.DMA.CH[0].OUT_CONF0,
+	outLink:    &esp.DMA.CH[0].OUT_LINK,
+	outPeriSel: &esp.DMA.CH[0].OUT_PERI_SEL,
+	outIntEna:  &esp.DMA.OUT_INT_CH[0].ENA,
+	outIntClr:  &esp.DMA.OUT_INT_CH[0].CLR,
+	outIntSt:   &esp.DMA.OUT_INT_CH[0].ST,
+	outEOFAddr: &esp.DMA.CH[0].OUT_EOF_DES_ADDR,
+	inConf0:    &esp.DMA.CH[0].IN_CONF0,
+	inLink:     &esp.DMA.CH[0].IN_LINK,
+	inPeriSel:  &esp.DMA.CH[0].IN_PERI_SEL,
+	inIntEna:   &esp.DMA.IN_INT_CH[0].ENA,
+	inIntClr:   &esp.DMA.IN_INT_CH[0].CLR,
+	inIntSt:    &esp.DMA.IN_INT_CH[0].ST,
+	inEOFAddr:  &esp.DMA.CH[0].IN_SUC_EOF_DES_ADDR,
 }
 
 func i2sEnableClocks() {
@@ -75,8 +70,8 @@ func i2sSetRxClock(div, x, y, z, yn1 uint32) {
 }
 
 func i2sEnableInterrupt() {
-	interruptMapCore0(esp.IRQ_DMA_OUT_CH0).Set(cpuInterruptFromI2S)
-	interruptMapCore0(esp.IRQ_DMA_IN_CH0).Set(cpuInterruptFromI2S)
+	esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_DMA_OUT_CH0].Set(cpuInterruptFromI2S)
+	esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[esp.IRQ_DMA_IN_CH0].Set(cpuInterruptFromI2S)
 	interrupt.New(cpuInterruptFromI2S, func(interrupt.Interrupt) {
 		I2S0.handleInterrupt()
 	}).Enable()

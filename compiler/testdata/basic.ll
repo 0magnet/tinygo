@@ -45,20 +45,20 @@ deref.next:                                       ; preds = %entry
   br i1 %1, label %deref.throw, label %deref.next1
 
 deref.next1:                                      ; preds = %deref.next
-  %arraycmp = call i1 @runtime.memequal(ptr nonnull %x, ptr nonnull %y, i32 4096, ptr undef) #3
-  ret i1 %arraycmp
+  %2 = call i1 @runtime.memCompareBytes(ptr dereferenceable(4096) %x, ptr dereferenceable(4096) %y, i32 4096, ptr undef) #4
+  ret i1 %2
 
 deref.throw:                                      ; preds = %deref.next, %entry
-  call void @runtime.nilPanic(ptr undef) #3
+  call void @runtime.nilPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %deref.throw
   ret i1 undef
 }
 
-declare void @runtime.nilPanic(ptr) #0
+declare void @runtime.nilPanic(ptr) #2
 
-declare i1 @runtime.memequal(ptr, ptr, i32, ptr) #0
+declare i1 @runtime.memCompareBytes(ptr, ptr, i32, ptr) #0
 
 ; Function Attrs: nounwind
 define hidden i1 @main.notEqualByteArray(ptr dereferenceable_or_null(4096) %x, ptr dereferenceable_or_null(4096) %y, ptr %context) unnamed_addr #1 {
@@ -71,12 +71,12 @@ deref.next:                                       ; preds = %entry
   br i1 %1, label %deref.throw, label %deref.next1
 
 deref.next1:                                      ; preds = %deref.next
-  %arraycmp = call i1 @runtime.memequal(ptr nonnull %x, ptr nonnull %y, i32 4096, ptr undef) #3
-  %2 = xor i1 %arraycmp, true
-  ret i1 %2
+  %2 = call i1 @runtime.memCompareBytes(ptr dereferenceable(4096) %x, ptr dereferenceable(4096) %y, i32 4096, ptr undef) #4
+  %3 = xor i1 %2, true
+  ret i1 %3
 
 deref.throw:                                      ; preds = %deref.next, %entry
-  call void @runtime.nilPanic(ptr undef) #3
+  call void @runtime.nilPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %deref.throw
@@ -147,8 +147,8 @@ gep.next:                                         ; preds = %deref.next
   br i1 false, label %deref.throw, label %deref.next1
 
 deref.next1:                                      ; preds = %gep.next
-  %t0 = call align 1 dereferenceable(5) ptr @runtime.alloc(i32 5, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #3
-  call void @runtime.trackPointer(ptr nonnull %t0, ptr nonnull %stackalloc, ptr undef) #3
+  %t0 = call align 1 dereferenceable(5) ptr @runtime.alloc(i32 5, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4, !tinygo.nostackcap !0
+  call void @runtime.trackPointer(ptr nonnull %t0, ptr nonnull %stackalloc, ptr undef) #4
   store i8 %.unpack, ptr %t0, align 1
   %t0.repack10 = getelementptr inbounds nuw i8, ptr %t0, i32 1
   store i8 %.unpack3, ptr %t0.repack10, align 1
@@ -158,11 +158,11 @@ deref.next1:                                      ; preds = %gep.next
   store i8 %.unpack7, ptr %t0.repack14, align 1
   %t0.repack16 = getelementptr inbounds nuw i8, ptr %t0, i32 4
   store i8 %.unpack9, ptr %t0.repack16, align 1
-  %arraycmp = call i1 @runtime.memequal(ptr nonnull %t0, ptr nonnull %x, i32 5, ptr undef) #3
-  ret i1 %arraycmp
+  %1 = call i1 @runtime.memCompareBytes(ptr dereferenceable(5) %t0, ptr dereferenceable(5) %x, i32 5, ptr undef) #4
+  ret i1 %1
 
 deref.throw:                                      ; preds = %gep.next, %deref.next, %entry
-  call void @runtime.nilPanic(ptr undef) #3
+  call void @runtime.nilPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %deref.throw
@@ -170,7 +170,7 @@ unwind.return:                                    ; preds = %deref.throw
 }
 
 ; Function Attrs: allockind("alloc,zeroed") allocsize(0)
-declare noalias nonnull ptr @runtime.alloc(i32, ptr, ptr) #2
+declare noalias nonnull ptr @runtime.alloc(i32, ptr, ptr) #3
 
 ; Function Attrs: nounwind
 define hidden i32 @main.divInt(i32 %x, i32 %y, ptr %context) unnamed_addr #1 {
@@ -187,14 +187,14 @@ divbyzero.next:                                   ; preds = %entry
   ret i32 %5
 
 divbyzero.throw:                                  ; preds = %entry
-  call void @runtime.divideByZeroPanic(ptr undef) #3
+  call void @runtime.divideByZeroPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %divbyzero.throw
   ret i32 undef
 }
 
-declare void @runtime.divideByZeroPanic(ptr) #0
+declare void @runtime.divideByZeroPanic(ptr) #2
 
 ; Function Attrs: nounwind
 define hidden i32 @main.divUint(i32 %x, i32 %y, ptr %context) unnamed_addr #1 {
@@ -207,7 +207,7 @@ divbyzero.next:                                   ; preds = %entry
   ret i32 %1
 
 divbyzero.throw:                                  ; preds = %entry
-  call void @runtime.divideByZeroPanic(ptr undef) #3
+  call void @runtime.divideByZeroPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %divbyzero.throw
@@ -229,7 +229,7 @@ divbyzero.next:                                   ; preds = %entry
   ret i32 %5
 
 divbyzero.throw:                                  ; preds = %entry
-  call void @runtime.divideByZeroPanic(ptr undef) #3
+  call void @runtime.divideByZeroPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %divbyzero.throw
@@ -247,7 +247,7 @@ divbyzero.next:                                   ; preds = %entry
   ret i32 %1
 
 divbyzero.throw:                                  ; preds = %entry
-  call void @runtime.divideByZeroPanic(ptr undef) #3
+  call void @runtime.divideByZeroPanic(ptr undef) #4
   br label %unwind.return
 
 unwind.return:                                    ; preds = %divbyzero.throw
@@ -364,5 +364,8 @@ entry:
 
 attributes #0 = { "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
 attributes #1 = { nounwind "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
-attributes #2 = { allockind("alloc,zeroed") allocsize(0) "alloc-family"="runtime.alloc" "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
-attributes #3 = { nounwind }
+attributes #2 = { "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" "tinygo-noheap" }
+attributes #3 = { allockind("alloc,zeroed") allocsize(0) "alloc-family"="runtime.alloc" "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
+attributes #4 = { nounwind }
+
+!0 = !{}

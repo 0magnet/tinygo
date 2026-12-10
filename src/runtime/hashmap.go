@@ -199,7 +199,7 @@ func hashmapClear(m *hashmap) {
 func hashmapKeyEqualAlg(alg tinygo.HashmapAlgorithm) func(x, y unsafe.Pointer, n uintptr) bool {
 	switch alg {
 	case tinygo.HashmapAlgorithmBinary:
-		return memequal
+		return memCompareBytes
 	case tinygo.HashmapAlgorithmString:
 		return hashmapStringEqual
 	default:
@@ -393,6 +393,34 @@ func hashmapClone(intf _interface) _interface {
 	m := (*hashmap)(val)
 	n := hashmapCopy(m, m.bucketBits)
 	return composeInterface(typ, unsafe.Pointer(&n))
+}
+
+//go:linkname maps_grow maps.grow
+func maps_grow(intf any, n int) {
+	if n <= 0 {
+		return
+	}
+	_, val := decomposeAny(intf)
+	m := (*hashmap)(val)
+	if m == nil {
+		nilMapPanic()
+	}
+	// int can be wider than uintptr on 16-bit targets like AVR.
+	if uint64(n) > uint64(^uintptr(0)-m.count) {
+		return
+	}
+	target := m.count + uintptr(n)
+	bucketBits := m.bucketBits
+	for hashmapHasSpaceToGrow(bucketBits) && hashmapOverLoadFactor(target, bucketBits) {
+		bucketBits++
+	}
+	if bucketBits == m.bucketBits {
+		return
+	}
+	if hashmapBucketSize(m) > ^uintptr(0)>>bucketBits {
+		return
+	}
+	*m = hashmapCopy(m, bucketBits)
 }
 
 func hashmapCopy(m *hashmap, sizeBits uint8) hashmap {
@@ -611,7 +639,7 @@ func hashmapBinaryDelete(m *hashmap, key unsafe.Pointer) {
 }
 
 // Hashmap with compiler-generated key hash/equal functions.
-// Unlike the binary path (which uses hash32/memequal), these use the
+// Unlike the binary path (which uses hash32/memCompareBytes), these use the
 // type-specific keyHash and keyEqual function pointers stored in the hashmap
 // struct. This is used for composite key types (e.g. structs containing
 // strings) where the compiler generates specialized hash/equal functions.
@@ -773,7 +801,11 @@ func hashmapStringDelete(m *hashmap, key string) {
 //go:linkname valueInterfaceUnsafe internal/reflectlite.valueInterfaceUnsafe
 func valueInterfaceUnsafe(v reflectlite.Value) interface{}
 
-func hashmapFloat32Hash(ptr unsafe.Pointer, seed uintptr) uint32 {
+func hashmapNopHash(ptr unsafe.Pointer, size uintptr, seed uintptr) uint32 {
+	return 0
+}
+
+func hashmapFloat32Hash(ptr unsafe.Pointer, size uintptr, seed uintptr) uint32 {
 	if f := *(*float32)(ptr); f != f {
 		// NaN is never equal to itself, so give each one a random hash, as Go does.
 		return fastrand()
@@ -786,7 +818,7 @@ func hashmapFloat32Hash(ptr unsafe.Pointer, seed uintptr) uint32 {
 	return hash32(unsafe.Pointer(&f), 4, seed)
 }
 
-func hashmapFloat64Hash(ptr unsafe.Pointer, seed uintptr) uint32 {
+func hashmapFloat64Hash(ptr unsafe.Pointer, size uintptr, seed uintptr) uint32 {
 	if f := *(*float64)(ptr); f != f {
 		// NaN is never equal to itself, so give each one a random hash, as Go does.
 		return fastrand()
@@ -826,15 +858,15 @@ func hashmapInterfaceHash(itf interface{}, seed uintptr) uint32 {
 		// time may become exponential. To fix that, it would be better to
 		// return a random number instead:
 		// https://research.swtch.com/randhash
-		return hashmapFloat32Hash(ptr, seed)
+		return hashmapFloat32Hash(ptr, 4, seed)
 	case reflectlite.Float64:
-		return hashmapFloat64Hash(ptr, seed)
+		return hashmapFloat64Hash(ptr, 8, seed)
 	case reflectlite.Complex64:
 		rptr, iptr := ptr, unsafe.Add(ptr, 4)
-		return hashmapFloat32Hash(rptr, seed) ^ hashmapFloat32Hash(iptr, seed)
+		return hashmapFloat32Hash(rptr, 4, seed) ^ hashmapFloat32Hash(iptr, 4, seed)
 	case reflectlite.Complex128:
 		rptr, iptr := ptr, unsafe.Add(ptr, 8)
-		return hashmapFloat64Hash(rptr, seed) ^ hashmapFloat64Hash(iptr, seed)
+		return hashmapFloat64Hash(rptr, 8, seed) ^ hashmapFloat64Hash(iptr, 8, seed)
 	case reflectlite.String:
 		return hashmapStringHash(x.String(), seed)
 	case reflectlite.Chan, reflectlite.Ptr, reflectlite.UnsafePointer:

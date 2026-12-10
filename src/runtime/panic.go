@@ -58,6 +58,7 @@ func _panic(message interface{}) {
 	panicOrGoexit(message, panicTrue)
 }
 
+//go:noheap
 func startPanicUnwind(message interface{}, state panicState) bool {
 	// Note: recover is not supported inside interrupts.
 	// (This could be supported, like defer, but we currently don't).
@@ -125,6 +126,7 @@ func runtimeFatal(msg string) {
 	abort()
 }
 
+//go:noheap
 func runtimePanicAt(addr unsafe.Pointer, err Error) {
 	runtimePanicFrom(uintptr(addr), err, 0, 0, 0)
 }
@@ -162,7 +164,6 @@ func runtimePanicSchedulerDisabled() {
 	runtimePanicAt(returnAddress(0), errSchedulerDisabled)
 }
 
-//go:inline
 func currentDeferFrame() *deferFrame {
 	currentTask := task.Current()
 	if currentTask == nil {
@@ -175,8 +176,6 @@ func currentDeferFrame() *deferFrame {
 // It gets passed in the stack-allocated defer frame and configures it.
 // Note that the frame is not zeroed yet, so we need to initialize all values
 // that will be used.
-//
-//go:inline
 func setupDeferFrame(frame *deferFrame, jumpSP unsafe.Pointer) {
 	if interrupt.In() {
 		// Defer is not currently allowed in interrupts.
@@ -195,8 +194,6 @@ func setupDeferFrame(frame *deferFrame, jumpSP unsafe.Pointer) {
 // Called right before the return instruction. It pops the defer frame from the
 // linked list of defer frames. It also re-raises a panic if the goroutine is
 // still panicking.
-//
-//go:inline
 func destroyDeferFrame(frame *deferFrame) {
 	task.Current().DeferFrame = unsafe.Pointer(frame.Previous)
 	if frame.PanicState&panicTrue != 0 {
@@ -256,27 +253,42 @@ func _recover(useParentFrame bool) interface{} {
 }
 
 // Panic when trying to dereference a nil pointer.
+//
+//go:noinline
+//go:noheap
 func nilPanic() {
 	runtimePanicAt(returnAddress(0), errNilPointer)
 }
 
 // Panic when trying to add an entry to a nil map
+//
+//go:noinline
+//go:noheap
 func nilMapPanic() {
 	runtimePanicAt(returnAddress(0), errNilMap)
 }
 
 // Panic when trying to access an array or slice out of bounds.
+//
+//go:noinline
+//go:noheap
 func lookupPanic() {
 	runtimePanicAt(returnAddress(0), errIndexOutOfRange)
 }
 
 // Panic when trying to slice a slice out of bounds.
+//
+//go:noinline
+//go:noheap
 func slicePanic() {
 	runtimePanicAt(returnAddress(0), errSliceOutOfRange)
 }
 
 // Panic when trying to convert a slice to an array pointer (Go 1.17+) and the
 // slice is shorter than the array.
+//
+//go:noinline
+//go:noheap
 func sliceToArrayPointerPanic() {
 	runtimePanicAt(returnAddress(0), errSliceToArray)
 }
@@ -284,27 +296,35 @@ func sliceToArrayPointerPanic() {
 // Panic when calling unsafe.Slice() (Go 1.17+) or unsafe.String() (Go 1.20+)
 // with a len that's too large (which includes if the ptr is nil and len is
 // nonzero).
+//
+//go:noinline
+//go:noheap
 func unsafeSlicePanic() {
 	runtimePanicAt(returnAddress(0), errUnsafeSliceLength)
 }
 
 // Panic when trying to create a new channel that is too big.
+//
+//go:noinline
+//go:noheap
 func chanMakePanic() {
 	runtimePanicAt(returnAddress(0), errChannelTooBig)
 }
 
 // Panic when a shift value is negative.
+//
+//go:noinline
+//go:noheap
 func negativeShiftPanic() {
 	runtimePanicAt(returnAddress(0), errNegativeShift)
 }
 
 // Panic when there is a divide by zero.
+//
+//go:noinline
+//go:noheap
 func divideByZeroPanic() {
 	runtimePanicAt(returnAddress(0), errDivideByZero)
-}
-
-func blockingPanic() {
-	runtimePanicAt(returnAddress(0), errBlockingExported)
 }
 
 //go:linkname fips_fatal crypto/internal/fips140.fatal

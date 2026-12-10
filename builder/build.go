@@ -74,6 +74,14 @@ type BuildResult struct {
 	// Map from path to package name. It is needed to attribute binary size to
 	// the right Go package.
 	PackagePathMap map[string]string
+
+	// Whether the program imports runtime/pprof, so that it may write
+	// profiles that need debug information.
+	ImportsPprof bool
+
+	// Whether the LTO output was kept in tmpdir for dsymutil, with object
+	// paths relative to tmpdir.
+	KeepsLTO bool
 }
 
 // packageAction is the struct that is serialized to JSON and hashed, to work as
@@ -196,11 +204,17 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 		libcDependencies = append(libcDependencies, libcJob)
 	case "wasi-libc":
 		lib := libWasiLibc
-		if slices.Contains(config.BuildTags(), "wasip2") {
+		switch config.WasiLibcName() {
+		case "wasi-libc-wasip2":
 			if llvm.VersionMajor < 22 {
 				return nil, fmt.Errorf("target wasip2 requires clang 22 or newer, but TinyGo uses LLVM %s", llvm.Version)
 			}
 			lib = libWasiLibcWasip2
+		case "wasi-libc-wasip3":
+			if llvm.VersionMajor < 23 {
+				return nil, fmt.Errorf("target wasip3 requires clang 23 or newer, but TinyGo uses LLVM %s", llvm.Version)
+			}
+			lib = libWasiLibcWasip3
 		}
 		libcJob, unlock, err := lib.load(config, tmpdir)
 		if err != nil {
@@ -316,10 +330,14 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 	result.PackagePathMap = make(map[string]string, len(lprogram.Packages))
 	for _, pkg := range lprogram.Sorted() {
 		result.PackagePathMap[pkg.OriginalDir()] = pkg.Pkg.Path()
+		if pkg.Pkg.Path() == "runtime/pprof" {
+			result.ImportsPprof = true
+		}
 		if config.TrimPath() {
 			result.PackagePathMap[filepath.FromSlash(pkg.RecordedDir())] = pkg.Pkg.Path()
 		}
 	}
+	result.KeepsLTO = config.GOOS() == "darwin" && config.Debug() && result.ImportsPprof
 
 	// Strip default initializers for -X globals from the type info before
 	// building SSA. This prevents go/ssa from emitting init stores for them,
@@ -507,11 +525,15 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 					// Compile the code (if there is any) to bitcode.
 					flags := append([]string{"-c", "-emit-llvm", "-o", f.Name() + ".bc", f.Name()}, pkg.CFlags...)
 					flags = append(flags, "-working-directory="+tmpdir)
+					// clang records -working-directory as DW_AT_comp_dir, and the
+					// temporary directory is random per run, so map it either way.
+					remapDir := pkg.RecordedDir()
 					if config.TrimPath() {
-						flags = append(flags,
-							compileopts.FilePrefixMap(tmpdir, config.CSourcePath(pkg.RecordedDir())),
-						)
+						remapDir = config.CSourcePath(remapDir)
+					} else {
+						flags = append(flags, "-fdebug-compilation-dir="+remapDir)
 					}
+					flags = append(flags, compileopts.FilePrefixMap(tmpdir, remapDir))
 					if config.Options.PrintCommands != nil {
 						config.Options.PrintCommands("clang", flags...)
 					}
@@ -995,7 +1017,12 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 				if !config.TrimPath() || llvm.VersionMajor >= 16 {
 					ldflags = append(ldflags, "-cache_path_lto", filepath.Join(cacheDir, "thinlto"))
 				}
-				if config.TrimPath() {
+				if result.KeepsLTO {
+					// Keep the LTO output, which holds the DWARF, for dsymutil.
+					ldflags = append(ldflags, "-object_path_lto", filepath.Join(tmpdir, "lto"))
+				}
+				if config.TrimPath() || result.KeepsLTO {
+					// Without this, the random tmpdir ends up in the binary.
 					ldflags = append(ldflags, "-oso_prefix", tmpdir+string(filepath.Separator))
 				}
 			case "gnu":
@@ -1016,10 +1043,9 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 				ldflags = append(ldflags,
 					"-mllvm", "-code-model="+config.CodeModel())
 			}
-			if sizeLevel >= 2 {
-				// Workaround with roughly the same effect as
-				// https://reviews.llvm.org/D119342.
-				// Can hopefully be removed in LLVM 19.
+			if sizeLevel >= 2 && llvm.VersionMajor < 19 {
+				// LLVM 19 and later skip loop header duplication for minsize
+				// functions, see https://reviews.llvm.org/D119342.
 				ldflags = append(ldflags,
 					"-mllvm", "--rotation-max-header-size=0")
 			}
@@ -1239,7 +1265,7 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 		if err != nil {
 			return nil, err
 		}
-	case "esp32", "esp32-img", "esp32c3", "esp32s3", "esp32c6", "esp32h2", "esp32p4", "esp8266":
+	case "esp32", "esp32-img", "esp32c3", "esp32s3", "esp32c5", "esp32c6", "esp32h2", "esp32p4", "esp8266":
 		// Special format for the ESP family of chips (parsed by the ROM
 		// bootloader).
 		result.Binary = filepath.Join(tmpdir, "main"+outext)
@@ -1862,6 +1888,9 @@ func patchRP2040BootCRC(executable string) error {
 // It returns a function to release the lock.
 // If flock is not supported, it does nothing.
 func lock(path string) func() {
+	// The first library loaded into an empty cache has no directory yet,
+	// and opening the lock file there would fail.
+	os.MkdirAll(filepath.Dir(path), 0o777)
 	flock := flock.New(path)
 	err := flock.Lock()
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 	"math/bits"
 	"path"
 	"path/filepath"
@@ -91,6 +92,7 @@ type context struct {
 	funcPtrAddrSpace            int
 	uintptrType                 llvm.Type
 	uintptrZero                 llvm.Value
+	maxLen                      uint64
 	nocapture                   llvm.Attribute // captures(none)
 	standardDeclaredAttrs       []llvm.Attribute
 	ptrBits                     int
@@ -109,6 +111,8 @@ type context struct {
 	astComments                 map[string]astGlobalInfo
 	cgoImportDynamic            map[string]string // //go:cgo_import_dynamic local name -> remote symbol
 	embedGlobals                map[string][]*loader.EmbedFile
+	memCmpByType                typeutil.Map
+	memCmpStructs               map[string]*memCmpStruct
 	pkg                         *types.Package
 	loaderPkg                   *loader.Package // current package being compiled (for AST access)
 	packageDir                  string          // directory for this package
@@ -137,6 +141,7 @@ func newContext(moduleName string, machine llvm.TargetMachine, config *Config, d
 		functionABIs:     map[functionABIKey]functionABI{},
 		astComments:      map[string]astGlobalInfo{},
 		cgoImportDynamic: map[string]string{},
+		memCmpStructs:    map[string]*memCmpStruct{},
 	}
 
 	c.ctx = llvm.NewContext()
@@ -167,10 +172,15 @@ func newContext(moduleName string, machine llvm.TargetMachine, config *Config, d
 	c.uintptrZero = llvm.ConstNull(c.uintptrType)
 
 	switch c.ptrBits {
-	case 8, 16, 32:
+	case 8, 16:
 		c.intType = c.i32
+		c.maxLen = 1<<c.ptrBits - 1
+	case 32:
+		c.intType = c.i32
+		c.maxLen = math.MaxInt32
 	case 64:
 		c.intType = c.i64
+		c.maxLen = math.MaxInt64
 	default:
 		panic("unknown pointer size")
 	}
@@ -962,6 +972,10 @@ func (c *context) createPackage(irbuilder llvm.Builder, pkg *ssa.Package) {
 			// without.
 			for _, typ := range []types.Type{member.Type(), types.NewPointer(member.Type())} {
 				for method := range pkg.Prog.MethodSets.MethodSet(typ).Methods() {
+					if isGenericMethod(method.Obj().(*types.Func)) {
+						// Built per instantiation, like a generic function.
+						continue
+					}
 					// Parse this method.
 					fn := pkg.Prog.MethodValue(method)
 					if fn == nil {
@@ -1569,6 +1583,53 @@ func (b *builder) createFunction() {
 	if b.info.wasmExport != "" {
 		b.createWasmExport()
 	}
+
+	if b.fn.Synthetic == "package initializer" && b.fn.Pkg.Pkg.Path() == "runtime" && !b.usesExplicitUnwind() {
+		b.splitInitVars()
+	}
+}
+
+// splitInitVars replaces <pkg>.init with a function that calls <pkg>.init$vars,
+// the go/ssa package initializer without its init#N calls, then each init#N.
+func (b *builder) splitInitVars() {
+	vars := b.llvmFn
+	name := vars.Name()
+	var calls []llvm.Value
+	for bb := vars.FirstBasicBlock(); !bb.IsNil(); bb = llvm.NextBasicBlock(bb) {
+		for inst := bb.FirstInstruction(); !inst.IsNil(); inst = llvm.NextInstruction(inst) {
+			if !inst.IsACallInst().IsNil() && strings.HasPrefix(inst.CalledValue().Name(), name+"#") {
+				calls = append(calls, inst)
+			}
+		}
+	}
+	for i, call := range calls {
+		next := llvm.NextInstruction(call)
+		if (i+1 < len(calls) && next != calls[i+1]) || (i+1 == len(calls) && next.IsAReturnInst().IsNil()) {
+			panic("init functions are not at the end of " + name)
+		}
+	}
+
+	vars.SetName(name + "$vars")
+	fn := llvm.AddFunction(b.mod, name, b.llvmFnType)
+	fn.SetLinkage(vars.Linkage())
+	fn.SetVisibility(vars.Visibility())
+	fn.SetUnnamedAddr(true)
+	b.addStandardAttributes(fn)
+	vars.SetLinkage(llvm.InternalLinkage)
+	vars.SetVisibility(llvm.DefaultVisibility)
+	// initHeap and other functions in package runtime read package variables
+	// before runtime.initAll, so interp must evaluate runtime.init$vars completely.
+	vars.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-noruntime", ""))
+
+	irbuilder := b.ctx.NewBuilder()
+	defer irbuilder.Dispose()
+	irbuilder.SetInsertPointAtEnd(b.ctx.AddBasicBlock(fn, "entry"))
+	irbuilder.CreateCall(b.llvmFnType, vars, []llvm.Value{llvm.Undef(b.dataPtrType)}, "")
+	for _, call := range calls {
+		irbuilder.CreateCall(call.CalledFunctionType(), call.CalledValue(), []llvm.Value{llvm.Undef(b.dataPtrType)}, "")
+		call.EraseFromParentAsInstruction()
+	}
+	irbuilder.CreateRetVoid()
 }
 
 // posser is an interface that's implemented by both ssa.Value and
@@ -1744,16 +1805,15 @@ func (b *builder) markReflectMethodUseFor(call *ssa.CallCommon, target llvm.Valu
 	if method == nil || method.Pkg() == nil {
 		return
 	}
-	switch method.Name() {
-	case "StructOf":
+	if method.Name() == "StructOf" {
 		if !call.IsInvoke() && method.Pkg().Path() == "reflect" {
 			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-structof", ""))
 			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-makefunc", ""))
 			target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-method", ""))
 		}
 		return
-	case "Method", "MethodByName", "Methods":
-	default:
+	}
+	if !isReflectMethodLookup(method.Name()) {
 		return
 	}
 	if method.Pkg().Path() != "reflect" {
@@ -1779,7 +1839,7 @@ func (b *builder) markReflectMethodUseFor(call *ssa.CallCommon, target llvm.Valu
 				names = strings.Fields(attr.GetStringValue())
 			}
 			methodName := constant.StringVal(name.Value)
-			if methodName == "Method" || methodName == "MethodByName" || methodName == "Methods" {
+			if isReflectMethodLookup(methodName) {
 				break
 			}
 			if token.IsIdentifier(methodName) && token.IsExported(methodName) {
@@ -1792,6 +1852,17 @@ func (b *builder) markReflectMethodUseFor(call *ssa.CallCommon, target llvm.Valu
 		}
 	}
 	target.AddFunctionAttr(b.ctx.CreateStringAttribute("tinygo-reflect-method", ""))
+}
+
+// isReflectMethodLookup reports whether name is a reflect method that looks up
+// methods by index or name at run time.
+func isReflectMethodLookup(name string) bool {
+	switch name {
+	case "Method", "MethodByName", "Methods":
+		return true
+	default:
+		return false
+	}
 }
 
 func (b *builder) canInvokeReflectMethod(method *types.Func) bool {
@@ -1891,45 +1962,7 @@ func (b *builder) getValuePointer(value ssa.Value) llvm.Value {
 	return ptr
 }
 
-// structCompareUnrollSize is the size in bytes above which a struct of plain
-// memory is compared with memequal instead of field by field.
-const structCompareUnrollSize = 64
-
-func (c *context) isMemequalComparison(expr *ssa.BinOp) bool {
-	if expr.Op != token.EQL && expr.Op != token.NEQ {
-		return false
-	}
-	switch typ := expr.X.Type().Underlying().(type) {
-	case *types.Array:
-		return typ.Len() > hashArrayUnrollLimit && isBinaryComparable(typ.Elem())
-	case *types.Struct:
-		return c.targetData.TypeAllocSize(c.getLLVMType(typ)) > structCompareUnrollSize && c.isPlainComparable(typ)
-	}
-	return false
-}
-
-// isPlainComparable reports whether two values of typ are equal exactly when
-// their memory is: no blank fields, no padding, only binary comparable fields.
-func (c *context) isPlainComparable(typ types.Type) bool {
-	switch typ := typ.Underlying().(type) {
-	case *types.Struct:
-		size := uint64(0)
-		for i := 0; i < typ.NumFields(); i++ {
-			field := typ.Field(i)
-			if field.Name() == "_" || !c.isPlainComparable(field.Type()) {
-				return false
-			}
-			size += c.targetData.TypeAllocSize(c.getLLVMType(field.Type()))
-		}
-		return size == c.targetData.TypeAllocSize(c.getLLVMType(typ))
-	case *types.Array:
-		return c.isPlainComparable(typ.Elem())
-	default:
-		return isBinaryComparable(typ)
-	}
-}
-
-// getComparisonPointer returns a pointer to the value of a memequal
+// getComparisonPointer returns a pointer to the value of a memory
 // comparison operand. A constant is read from a global rather than copied.
 func (b *builder) getComparisonPointer(value ssa.Value) llvm.Value {
 	if constant, ok := value.(*ssa.Const); ok {
@@ -1951,12 +1984,37 @@ func isUntypedNil(v ssa.Value) bool {
 	return ok && basic.Kind() == types.UntypedNil
 }
 
-func boolToUint64(b bool) uint64 {
-	if b {
-		return 1
-	}
-	return 0
+func (c *context) isMemComparison(expr *ssa.BinOp) bool {
+	return (expr.Op == token.EQL || expr.Op == token.NEQ) && directEqualCost(expr.X.Type()) > maxDirectEqualCost
 }
+
+func directEqualCost(t types.Type) uint64 {
+	switch t := t.(type) {
+	case *types.Basic:
+		switch t.Kind() {
+		case types.Complex64, types.Complex128:
+			return 2
+		}
+	case *types.Array:
+		return directEqualCost(t.Elem()) * uint64(t.Len())
+	case *types.Struct:
+		var cost uint64
+		for field := range t.Fields() {
+			if field.Name() == "_" {
+				// Blank ident fields are excluded from comparisons.
+				continue
+			}
+			cost += directEqualCost(field.Type())
+		}
+		return cost
+	case *types.Alias, *types.Named:
+		return directEqualCost(t.Underlying())
+	}
+	return 1
+}
+
+// TODO: This is entirely arbitrary.
+const maxDirectEqualCost = 4
 
 // isRangeLoopCompare returns whether expr is the (index + 1) < len(slice) test
 // of rangeIndexed in golang.org/x/tools/go/ssa. Neither side is ever negative.
@@ -1982,12 +2040,12 @@ func isRangeLoopCompare(expr *ssa.BinOp) bool {
 	return ok && one.Int64() == 1
 }
 
-func (b *builder) canUseDereferencePointer(unop *ssa.UnOp) bool {
+func (c *context) canUseDereferencePointer(unop *ssa.UnOp) bool {
 	if !isDereference(unop) {
 		return false
 	}
 	comparison := adjacentComparison(unop, isDereference)
-	return comparison != nil && b.isMemequalComparison(comparison)
+	return comparison != nil && c.isMemComparison(comparison)
 }
 
 func isDereference(value ssa.Value) bool {
@@ -2072,6 +2130,10 @@ func (b *builder) createIndirectStorage(typ llvm.Type, name string) llvm.Value {
 	size := llvm.ConstInt(b.uintptrType, b.targetData.TypeAllocSize(typ), false)
 	layout := b.createObjectLayout(typ, b.fn.Pos())
 	ptr := b.createAlloc(size, layout, b.targetData.ABITypeAlignment(typ), name)
+	if !aggregateValueCountExceeds(typ, maxStackCapAggregateValues) {
+		// Aggregates this small used to be SSA values in stack slots of any size.
+		ptr.SetMetadata(b.ctx.MDKindID("tinygo.nostackcap"), b.ctx.MDNode(nil))
+	}
 	if b.NeedsStackObjects {
 		b.trackPointer(ptr)
 	}
@@ -2108,16 +2170,16 @@ func (b *builder) loadFromStorage(ptr llvm.Value, typ types.Type, name string) l
 	return b.CreateLoad(llvmType, ptr, name)
 }
 
-func (b *builder) getValueField(value ssa.Value, index int, resultType types.Type, name string) (llvm.Value, bool) {
+func (b *builder) getValueField(value ssa.Value, index int, resultType types.Type, name string) llvm.Value {
 	if !b.isAggregateValue(value.Type()) {
-		return llvm.Value{}, false
+		return llvm.Value{}
 	}
 	valueType := b.getLLVMType(value.Type())
 	if _, indirect := b.indirectValues[value]; !indirect && !b.isIndirectAggregate(valueType) {
-		return llvm.Value{}, false
+		return llvm.Value{}
 	}
 	fieldPtr := b.CreateStructGEP(valueType, b.getValuePointer(value), index, "")
-	return b.loadFromStorage(fieldPtr, resultType, name), true
+	return b.loadFromStorage(fieldPtr, resultType, name)
 }
 
 func (b *builder) zeroIndirectStorage(ptr llvm.Value, typ llvm.Type) {
@@ -2777,11 +2839,20 @@ func (b *builder) getValue(expr ssa.Value, pos token.Pos) llvm.Value {
 		}
 		return b.createConst(expr, pos)
 	case *ssa.Function:
+		var fn llvm.Value
 		if b.getFunctionInfo(expr).isExported() {
-			b.addError(expr.Pos(), "cannot use an exported function as value: "+expr.String())
-			return llvm.Undef(b.getLLVMType(expr.Type()))
+			// Imports (//go:wasmimport) are wrapped in a Go ABI function.
+			// Other exported functions use a different ABI.
+			if expr.Blocks == nil {
+				fn = b.getImportFuncValueWrapper(expr)
+			}
+			if fn.IsNil() {
+				b.addError(expr.Pos(), "cannot use an exported function as value: "+expr.String())
+				return llvm.Undef(b.getLLVMType(expr.Type()))
+			}
+		} else {
+			_, fn = b.getFunction(expr)
 		}
-		_, fn := b.getFunction(expr)
 		b.markReflectFunctionValue(expr, fn)
 		return b.createFuncValue(fn, b.dataPtrUndef, expr.Signature)
 	case *ssa.Global:
@@ -2808,24 +2879,7 @@ func (b *builder) getValue(expr ssa.Value, pos token.Pos) llvm.Value {
 // maxSliceSize determines the maximum size a slice of the given element type
 // can be.
 func (c *context) maxSliceSize(elementType llvm.Type) uint64 {
-	// Calculate ^uintptr(0), which is the max value that fits in uintptr.
-	maxPointerValue := llvm.ConstAllOnes(c.uintptrType).ZExtValue()
-	// Calculate (^uint(0))/2, which is the max value that fits in an int.
-	maxIntegerValue := llvm.ConstAllOnes(c.intType).ZExtValue() / 2
-
-	// Determine the maximum allowed size for a slice. The biggest possible
-	// pointer (starting from 0) would be maxPointerValue*sizeof(elementType) so
-	// divide by the element type to get the real maximum size.
-	elementSize := c.targetData.TypeAllocSize(elementType)
-	if elementSize == 0 {
-		elementSize = 1
-	}
-	maxSize := min(
-		// len(slice) is an int. Make sure the length remains small enough to fit in
-		// an int.
-		maxPointerValue/elementSize, maxIntegerValue)
-
-	return maxSize
+	return c.maxLen / max(c.targetData.TypeAllocSize(elementType), 1)
 }
 
 // goHeapAddressBits matches heapAddrBits for Go's common 64-bit targets.
@@ -2965,13 +3019,18 @@ func (b *builder) createExpr(expr ssa.Value) (llvm.Value, error) {
 	case *ssa.BinOp:
 		if isUntypedNil(expr.X) && isUntypedNil(expr.Y) {
 			// go/ssa gives a constant nil compared against nil the type untyped nil.
-			return llvm.ConstInt(b.ctx.Int1Type(), boolToUint64(expr.Op == token.EQL), false), nil
+			if expr.Op == token.EQL {
+				return b.i1True, nil
+			}
+			return b.i1False, nil
 		}
-		if b.isMemequalComparison(expr) {
+		if b.isMemComparison(expr) {
+			innerType := expr.X.Type()
+			pattern := b.memCmpPattern(innerType)
 			x := b.getComparisonPointer(expr.X)
 			y := b.getComparisonPointer(expr.Y)
-			size := llvm.ConstInt(b.uintptrType, b.targetData.TypeAllocSize(b.getLLVMType(expr.X.Type())), false)
-			result := b.createRuntimeCall("memequal", []llvm.Value{x, y, size}, "arraycmp")
+			align := b.targetData.ABITypeAlignment(b.getLLVMType(innerType))
+			result := b.memCmpWithPattern(pattern, x, y, uint64(align), "")
 			if expr.Op == token.NEQ {
 				result = b.CreateNot(result, "")
 			}
@@ -3043,13 +3102,13 @@ func (b *builder) createExpr(expr ssa.Value) (llvm.Value, error) {
 		if _, ok := expr.Tuple.(*ssa.Select); ok {
 			return b.getChanSelectResult(expr), nil
 		}
-		if value, ok := b.getValueField(expr.Tuple, expr.Index, expr.Type(), expr.Name()); ok {
+		if value := b.getValueField(expr.Tuple, expr.Index, expr.Type(), expr.Name()); !value.IsNil() {
 			return value, nil
 		}
 		value := b.getValue(expr.Tuple, getPos(expr))
 		return b.CreateExtractValue(value, expr.Index, ""), nil
 	case *ssa.Field:
-		if value, ok := b.getValueField(expr.X, expr.Field, expr.Type(), expr.Name()); ok {
+		if value := b.getValueField(expr.X, expr.Field, expr.Type(), expr.Name()); !value.IsNil() {
 			return value, nil
 		}
 		value := b.getValue(expr.X, getPos(expr))
@@ -3512,14 +3571,14 @@ func isByteSliceToStringConvert(value ssa.Value) bool {
 
 // nonEmptyOperand returns the other operand when x or y is a constant empty
 // string, because comparing with "" only needs the length of the other one.
-func nonEmptyOperand(x, y llvm.Value) (llvm.Value, bool) {
+func nonEmptyOperand(x, y llvm.Value) llvm.Value {
 	if isEmptyStringConst(y) {
-		return x, true
+		return x
 	}
 	if isEmptyStringConst(x) {
-		return y, true
+		return y
 	}
-	return llvm.Value{}, false
+	return llvm.Value{}
 }
 
 func isEmptyStringConst(v llvm.Value) bool {
@@ -3807,7 +3866,7 @@ func (b *builder) createBinOp(op token.Token, typ, ytyp types.Type, x, y llvm.Va
 			case token.ADD: // +
 				return b.createRuntimeCall("stringConcat", []llvm.Value{x, y}, ""), nil
 			case token.EQL, token.NEQ: // ==, !=
-				if s, ok := nonEmptyOperand(x, y); ok {
+				if s := nonEmptyOperand(x, y); !s.IsNil() {
 					pred := llvm.IntEQ
 					if op == token.NEQ {
 						pred = llvm.IntNE
@@ -3907,27 +3966,15 @@ func (b *builder) createBinOp(op token.Token, typ, ytyp types.Type, x, y llvm.Va
 		//     Array values are comparable if values of the array element type
 		//     are comparable. Two array values are equal if their corresponding
 		//     elements are equal.
-		var result llvm.Value
-		if typ.Len() > hashArrayUnrollLimit && isBinaryComparable(typ.Elem()) {
-			xPtr, xSize := b.createTemporaryAlloca(x.Type(), "arraycmp.x")
-			yPtr, ySize := b.createTemporaryAlloca(y.Type(), "arraycmp.y")
-			b.CreateStore(x, xPtr)
-			b.CreateStore(y, yPtr)
-			size := llvm.ConstInt(b.uintptrType, b.targetData.TypeAllocSize(x.Type()), false)
-			result = b.createRuntimeCall("memequal", []llvm.Value{xPtr, yPtr, size}, "arraycmp")
-			b.emitLifetimeEnd(xPtr, xSize)
-			b.emitLifetimeEnd(yPtr, ySize)
-		} else {
-			result = b.i1True
-			for i := 0; i < int(typ.Len()); i++ {
-				xField := b.CreateExtractValue(x, i, "")
-				yField := b.CreateExtractValue(y, i, "")
-				fieldEqual, err := b.createBinOp(token.EQL, typ.Elem(), typ.Elem(), xField, yField, pos)
-				if err != nil {
-					return llvm.Value{}, err
-				}
-				result = b.CreateAnd(result, fieldEqual, "")
+		result := b.i1True
+		for i := 0; i < int(typ.Len()); i++ {
+			xField := b.CreateExtractValue(x, i, "")
+			yField := b.CreateExtractValue(y, i, "")
+			fieldEqual, err := b.createBinOp(token.EQL, typ.Elem(), typ.Elem(), xField, yField, pos)
+			if err != nil {
+				return llvm.Value{}, err
 			}
+			result = b.CreateAnd(result, fieldEqual, "")
 		}
 		switch op {
 		case token.EQL: // ==
@@ -3976,11 +4023,10 @@ func (c *context) createConst(expr *ssa.Const, pos token.Pos) llvm.Value {
 	case *types.Basic:
 		llvmType := c.getLLVMType(typ)
 		if typ.Info()&types.IsBoolean != 0 {
-			n := uint64(0)
 			if constant.BoolVal(expr.Value) {
-				n = 1
+				return c.i1True
 			}
-			return llvm.ConstInt(llvmType, n, false)
+			return c.i1False
 		} else if typ.Info()&types.IsString != 0 {
 			str := constant.StringVal(expr.Value)
 			strLen := llvm.ConstInt(c.uintptrType, uint64(len(str)), false)

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/tinygo-org/tinygo/goenv"
+	"tinygo.org/x/go-llvm"
 )
 
 // Target specification for a given target. Used for bare metal targets.
@@ -223,8 +224,10 @@ func loadTarget(options *Options) (*TargetSpec, error) {
 			options.Target = "wasip1"
 		case "wasip2":
 			options.Target = "wasip2"
+		case "wasip3":
+			options.Target = "wasip3"
 		default:
-			return nil, errors.New("GOARCH=wasm but GOOS is not set correctly. Please set GOOS to js, wasip1, or wasip2.")
+			return nil, errors.New("GOARCH=wasm but GOOS is not set correctly. Please set GOOS to js, wasip1, wasip2, or wasip3.")
 		}
 	}
 
@@ -272,11 +275,11 @@ func loadTarget(options *Options) (*TargetSpec, error) {
 	return spec, nil
 }
 
-// GetTargetSpecs retrieves target specifications from the TINYGOROOT targets
-// directory.  Only valid target JSON files are considered, and the function
+// GetTargetSpecs retrieves target specifications from the targets directory
+// under root.  Only valid target JSON files are considered, and the function
 // returns a map of target names to their respective TargetSpec.
-func GetTargetSpecs() (map[string]*TargetSpec, error) {
-	dir := filepath.Join(goenv.Get("TINYGOROOT"), "targets")
+func GetTargetSpecs(root string) (map[string]*TargetSpec, error) {
+	dir := filepath.Join(root, "targets")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("could not list targets: %w", err)
@@ -369,7 +372,7 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 		BuildTags:        []string{options.GOOS, options.GOARCH},
 		Linker:           "cc",
 		DefaultStackSize: 1024 * 64, // 64kB
-		Opt:              "z",
+		Opt:              "s",
 		GDB:              []string{"gdb"},
 		PortReset:        "false",
 	}
@@ -440,6 +443,9 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 			} else {
 				spec.Features = "+armv7-a,+d32,+dsp,+fp64,+neon,+vfp2,+vfp2sp,+vfp3,+vfp3d16,+vfp3d16sp,+vfp3sp,-aes,-fp-armv8,-fp-armv8d16,-fp-armv8d16sp,-fp-armv8sp,-fp16,-fp16fml,-fullfp16,-sha2,-thumb-mode,-vfp4,-vfp4d16,-vfp4d16sp,-vfp4sp"
 			}
+			if llvm.VersionMajor >= 21 {
+				spec.Features += ",+read-tp-tpidruro"
+			}
 		default:
 			return nil, fmt.Errorf("invalid GOARM=%s, must be of form <num>,[hardfloat|softfloat] where num is 5, 6, or 7", options.GOARM)
 		}
@@ -475,7 +481,7 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 			return nil, fmt.Errorf("invalid GOMIPS=%s: must be hardfloat or softfloat", options.GOMIPS)
 		}
 	case "wasm":
-		return nil, fmt.Errorf("GOARCH=wasm but GOOS is unset. Please set GOOS to js, wasip1, or wasip2.")
+		return nil, fmt.Errorf("GOARCH=wasm but GOOS is unset. Please set GOOS to js, wasip1, wasip2, or wasip3.")
 	default:
 		return nil, fmt.Errorf("unknown GOARCH=%s", options.GOARCH)
 	}
@@ -500,12 +506,17 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 		spec.LDFlags = append(spec.LDFlags,
 			"-flavor", "darwin",
 			"-dead_strip",
+			// LLVM can emit invalid AdrpAdd hints, see
+			// https://github.com/llvm/llvm-project/issues/249181
+			"-ignore_optimization_hints",
 			"-arch", llvmarch,
 			"-platform_version", "macos", platformVersion, platformVersion,
 		)
 		spec.ExtraFiles = append(spec.ExtraFiles,
 			"src/internal/futex/futex_darwin.c",
 			"src/internal/task/task_threads.c",
+			"src/runtime/cpuprof.c",
+			"src/runtime/cpuprof_darwin.c",
 			"src/runtime/os_darwin.c",
 			"src/runtime/runtime_unix.c",
 			"src/runtime/signal.c")
@@ -531,7 +542,9 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 			// shared libraries are never resolved.
 			spec.LDFlags = append(spec.LDFlags, "-L"+libDir, "-lc", "-lm", "-lpthread", "--dynamic-linker="+linker)
 		}
-		spec.LDFlags = append(spec.LDFlags, "--gc-sections")
+		// debuginfod, perf and systemd-coredump use the GNU build ID to locate debug info.
+		// A tinygo-built tinygo also uses it as its cache key, see builder.ReadBuildID.
+		spec.LDFlags = append(spec.LDFlags, "--gc-sections", "--build-id")
 		if options.GOARCH == "arm64" {
 			// Disable outline atomics. For details, see:
 			// https://cpufun.substack.com/p/atomics-in-aarch64
@@ -552,6 +565,8 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 			"src/internal/task/task_threads.c",
 			"src/runtime/cores_linux.c",
 			"src/runtime/panic_trace_linux.c",
+			"src/runtime/cpuprof.c",
+			"src/runtime/cpuprof_linux.c",
 			"src/runtime/runtime_unix.c",
 			"src/runtime/signal.c")
 		if options.GOARCH == "amd64" || options.GOARCH == "386" {
@@ -600,7 +615,7 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 		)
 		spec.ExtraFiles = append(spec.ExtraFiles,
 			"src/runtime/runtime_windows.c")
-	case "wasm", "wasip1", "wasip2":
+	case "wasm", "wasip1", "wasip2", "wasip3":
 		return nil, fmt.Errorf("GOOS=%s but GOARCH is unset. Please set GOARCH to wasm", options.GOOS)
 	default:
 		return nil, fmt.Errorf("unknown GOOS=%s", options.GOOS)

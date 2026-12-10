@@ -16,10 +16,16 @@ const putcharBufferSize = 120
 
 // Using global variables to avoid heap allocation.
 var (
-	putcharStdout        = stdout.GetStdout()
-	putcharBuffer        = [putcharBufferSize]byte{}
-	putcharPosition uint = 0
+	putcharStdout   stdout.OutputStream
+	putcharBuffer   [putcharBufferSize]byte
+	putcharPosition uint
 )
+
+// initPutchar opens stdout before initAll, because interp cannot evaluate the
+// stdout.GetStdout import.
+func initPutchar() {
+	putcharStdout = stdout.GetStdout()
+}
 
 func putchar(c byte) {
 	putcharBuffer[putcharPosition] = c

@@ -12,6 +12,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	qemu := baremetal && hasTag("virt") && hasTag("qemu")
 	wasip1 := target.GOOS == "wasip1"
 	wasip2 := hasTag("wasip2")
+	wasip3 := hasTag("wasip3")
 	hosted := !wasm && !baremetal
 	linux := hosted && target.GOOS == "linux"
 	darwin := hosted && target.GOOS == "darwin"
@@ -60,7 +61,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("os/signal")
 	// The plugin test programs fail to link libdl.
 	r.skipPackage("plugin")
-	// Weak pointers stay non-nil after GC and after a finalizer is enqueued.
+	// Conservative stack scanning keeps test pointers live across runtime.GC.
 	r.skipPackage("weak")
 	// TinyGo's build tags leave no runnable Linux tests.
 	r.skipPackage("embed")
@@ -88,8 +89,12 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	} else {
 		r.skipPackage("internal/godebug")
 	}
-	// The polling tests reach an unimplemented semacquire path.
-	r.skipPackage("internal/poll")
+	if linux {
+		// TestSplicePipePool waits for GC to drain sync.Pool and finalize pipes.
+		r.skipTests("internal/poll", "TestSplicePipePool")
+	} else {
+		r.skipPackage("internal/poll")
+	}
 	// The stock runtime tests need Go's atomic entry points and internal ABI types.
 	r.skipPackage("internal/runtime/atomic")
 	r.skipPackage("internal/runtime/maps")
@@ -383,8 +388,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	}
 
 	// Go 1.27 hash boundary tests need mmap and mprotect on targets reporting
-	// GOOS=linux, including WASIp2 and QEMU. See tinygo-org/tinygo#5593.
-	if baremetal || wasip2 {
+	// GOOS=linux, including WASIp2 and QEMU. WASIp3 skips them too.
+	// See tinygo-org/tinygo#5593.
+	if baremetal || wasip2 || wasip3 {
 		r.skipPackage("crypto/hmac")
 		r.skipPackage("crypto/md5")
 		r.skipPackage("crypto/sha1")
@@ -409,8 +415,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if opts.bench || (opts.mode != modeFull && !wasi) {
 		r.skipPackage("io/fs")
 	}
-	if !opts.bench && (wasip1 || (wasip2 && opts.mode == modeFast)) {
+	if !opts.bench && (wasip1 || ((wasip2 || wasip3) && opts.mode == modeFast)) {
 		r.includePackage("./tests/runtime_wasi")
+	}
+	if hosted && !opts.bench {
+		r.includePackage("machine")
 	}
 
 	// Windows runs only the JSON synctest marshal test, in the full suite.
@@ -512,7 +521,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		// Upstream reflect tests that depend on gc internals or unsupported reflect features.
 		"TestArrayOfDirectIface",
 		"TestCallReturnsEmpty",
-		"TestEmbeddedMethods",
 		"TestExported",
 		"TestFuncLayout",
 		"TestGCBits",
@@ -523,7 +531,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		"TestIssue80332Others",
 		"TestMapOfKeyUpdate",
 		"TestMethodCallValueCodePtr",
-		"TestNestedMethods",
 		"TestOffsetLock",
 		"TestStructOfDirectIface", // TinyGo stores small values inline in interfaces
 		"TestStructOfTooLarge",    // TinyGo stores type sizes in uint32
@@ -608,8 +615,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if hasTag("gc.boehm") || darwin {
 		r.skipTests("internal/synctest", "TestWaitGroupManyBubbles")
 	}
-	// Concurrent FuncOf and StructOf creation times out.
-	r.skipTests("internal/synctest", "TestReflectFuncOf")
 	// Bubble ownership checks start subprocesses.
 	if !linux {
 		r.skipTests("internal/synctest",
@@ -645,8 +650,12 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("html/template", "TestParseZipFS")
 	}
 	// The Windows host volume mounted as the WASI root lacks /dev/null.
-	if hostOS == "windows" && (wasip1 || wasip2) {
+	if hostOS == "windows" && (wasip1 || wasip2 || wasip3) {
 		r.skipTests("html/template", "TestEmptyTemplateHTML")
+	}
+	// TestWalkDir needs File.Chdir, a stub in src/os/file_windows.go.
+	if windows {
+		r.skipTests("io/fs", "TestWalkDir")
 	}
 
 	return r

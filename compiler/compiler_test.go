@@ -207,6 +207,7 @@ func TestCompiler(t *testing.T) {
 		{"zeromap.go", "", ""},
 		{"generics.go", "", ""},
 		{"large.go", "", ""},
+		{"memcmp.go", "", ""},
 		{"go1.20.go", "", ""},
 		{"go1.21.go", "", ""},
 		{"lenrange.go", "", ""},
@@ -613,15 +614,17 @@ func TestAggregateFunctionABI(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Only wasm has a large stack, and [600]int32 is too big for its cap.
+			// Only wasm has a large stack. There aggregates over 16 values
+			// that fit in 1 KiB are also passed by pointer.
 			largeStack := target == "wasm"
-			checkFunctionParamABI(t, mod, "main.readDirectAggregate", false, largeStack)
-			checkFunctionParamABI(t, mod, "main.readLimitAggregates", false, false)
-			checkFunctionParamABI(t, mod, "main.readBoundaryAggregates", true, false)
-			checkFunctionParamABI(t, mod, "main.readAggregates", true, false)
-			checkFunctionParamABI(t, mod, "main.readSingleAggregate", false)
-			checkFunctionParamABI(t, mod, "main.readThreeAggregates", true, false, false)
-			checkFunctionParamABI(t, mod, "main.readResultBudget", true, false)
+			checkFunctionParamABI(t, mod, "main.readLargeStackAggregates", false, largeStack)
+			checkFunctionParamABI(t, mod, "main.readDirectAggregates", largeStack, largeStack)
+			checkFunctionParamABI(t, mod, "main.readLimitAggregates", largeStack, largeStack)
+			checkFunctionParamABI(t, mod, "main.readBoundaryAggregates", true, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack)
+			checkFunctionParamABI(t, mod, "main.readAggregates", true, true)
+			checkFunctionParamABI(t, mod, "main.readSingleAggregate", true)
+			checkFunctionParamABI(t, mod, "main.readThreeAggregates", true, true, true)
+			checkFunctionParamABI(t, mod, "main.readResultBudget", largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, largeStack, true)
 			checkFunctionParamABI(t, mod, "readAggregateExport", false)
 			if target == "wasm" {
 				if err := ValidateWasmFunctionParameters(mod); err != nil {
@@ -712,11 +715,15 @@ func TestWrapperDebugInfo(t *testing.T) {
 		t.Error(err)
 	}
 
-	for _, name := range []string{
-		"(main.wrapperValue).get$bound",
-		"(main.wrapperValue).get$thunk",
-		"(*main.wrapperValue).get",
+	for _, test := range []struct {
+		name string
+		line uint
+	}{
+		{"(main.wrapperValue).get$bound", 5},
+		{"(main.getter).get$thunk", 9},
+		{"(*main.wrapperValue).get", 5},
 	} {
+		name := test.name
 		fn := mod.NamedFunction(name)
 		if fn.IsNil() {
 			t.Errorf("missing function %s", name)
@@ -727,8 +734,8 @@ func TestWrapperDebugInfo(t *testing.T) {
 			t.Errorf("%s has no subprogram", name)
 			continue
 		}
-		if line := sp.SubprogramLine(); line != 5 {
-			t.Errorf("%s subprogram line is %d, want 5", name, line)
+		if line := sp.SubprogramLine(); line != test.line {
+			t.Errorf("%s subprogram line is %d, want %d", name, line, test.line)
 		}
 		if file := sp.ScopeFile().FileFilename(); !strings.HasSuffix(file, "wrapper-debug.go") {
 			t.Errorf("%s subprogram file is %q", name, file)
@@ -937,18 +944,18 @@ func TestAggregateValueCount(t *testing.T) {
 		exceeded bool
 	}{
 		{"empty", llvm.ArrayType(byteType, 0), 0, false},
-		{"limit", llvm.ArrayType(byteType, 1024), 1024, false},
-		{"over limit", llvm.ArrayType(byteType, 1025), 0, true},
+		{"limit", llvm.ArrayType(byteType, maxDirectAggregateValues), maxDirectAggregateValues, false},
+		{"over limit", llvm.ArrayType(byteType, maxDirectAggregateValues+1), 0, true},
 		{"combined limit", ctx.StructType([]llvm.Type{
-			llvm.ArrayType(byteType, 512),
-			llvm.ArrayType(byteType, 512),
-		}, false), 1024, false},
+			llvm.ArrayType(byteType, maxDirectAggregateValues/2),
+			llvm.ArrayType(byteType, maxDirectAggregateValues/2),
+		}, false), maxDirectAggregateValues, false},
 		{"combined over limit", ctx.StructType([]llvm.Type{
-			llvm.ArrayType(byteType, 1000),
-			llvm.ArrayType(byteType, 1000),
+			llvm.ArrayType(byteType, maxDirectAggregateValues-1),
+			llvm.ArrayType(byteType, maxDirectAggregateValues-1),
 		}, false), 0, true},
 		{"comma-ok over limit", ctx.StructType([]llvm.Type{
-			llvm.ArrayType(byteType, 1024),
+			llvm.ArrayType(byteType, maxDirectAggregateValues),
 			ctx.Int1Type(),
 		}, false), 0, true},
 	}
@@ -1078,6 +1085,26 @@ func TestReflectMethodRetentionMarkers(t *testing.T) {
 		})
 	}
 
+	shared := mod.NamedFunction("(reflect.Value).MethodByName")
+	if shared.IsNil() {
+		t.Fatal("missing shared MethodByName implementation")
+	}
+	for _, kind := range []string{"tinygo-reflect-method", "tinygo-reflect-method-names", "tinygo-reflect-makefunc"} {
+		if !shared.GetStringAttributeAtIndex(-1, kind).IsNil() {
+			t.Errorf("shared MethodByName implementation has %s", kind)
+		}
+	}
+	thunk := mod.NamedFunction("(reflect.Value).MethodByName$thunk")
+	if thunk.IsNil() {
+		t.Fatal("missing MethodByName method expression thunk")
+	}
+	if thunk.GetStringAttributeAtIndex(-1, "tinygo-reflect-method").IsNil() {
+		t.Error("MethodByName method expression thunk missing all-method marker")
+	}
+	if thunk.GetStringAttributeAtIndex(-1, "tinygo-reflect-makefunc").IsNil() {
+		t.Error("MethodByName method expression thunk missing bound-method adapter marker")
+	}
+
 	wrappers := 0
 	for fn := range llvmutil.Functions(mod) {
 		if !strings.HasPrefix(fn.Name(), "(struct{reflect.Value}).") || fn.BasicBlocksCount() == 0 {
@@ -1124,5 +1151,54 @@ func TestRawSyscallNoError(t *testing.T) {
 	}
 	if strings.Contains(ir, "syscallError") {
 		t.Error("RawSyscallNoError was lowered with errno handling")
+	}
+}
+
+// Imports can be used as function values, //export functions cannot.
+func TestImportFuncValue(t *testing.T) {
+	t.Parallel()
+
+	options := &compileopts.Options{Target: "wasm"}
+	mod, errs := testCompilePackage(t, options, "wasmimport-funcvalue.go")
+	defer mod.Dispose()
+	for _, err := range errs {
+		t.Error(err)
+	}
+	if err := llvm.VerifyModule(mod, llvm.ReturnStatusAction); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each wrapper takes the import parameters plus a context pointer.
+	for _, name := range []string{"voidimport", "intimport"} {
+		importFn := mod.NamedFunction("main." + name)
+		wrapper := mod.NamedFunction("main." + name + "$funcvalue")
+		if importFn.IsNil() || wrapper.IsNil() {
+			t.Errorf("%s: missing import (%t) or wrapper (%t)", name, importFn.IsNil(), wrapper.IsNil())
+			continue
+		}
+		if got, want := len(wrapper.Params()), len(importFn.Params())+1; got != want {
+			t.Errorf("%s: wrapper has %d parameters, want %d", name, got, want)
+		}
+		if wrapper.IsDeclaration() {
+			t.Errorf("%s: wrapper has no body", name)
+			continue
+		}
+		called := false
+		for inst := wrapper.EntryBasicBlock().FirstInstruction(); !inst.IsNil(); inst = llvm.NextInstruction(inst) {
+			if !inst.IsACallInst().IsNil() && inst.CalledValue() == importFn {
+				called = true
+			}
+		}
+		if !called {
+			t.Errorf("%s: wrapper does not call the import", name)
+		}
+	}
+
+	_, errs = testCompilePackage(t, options, "export-funcvalue.go")
+	if len(errs) != 1 {
+		t.Fatalf("got %d errors for exported function value, want 1: %v", len(errs), errs)
+	}
+	if want := "cannot use an exported function as value: main.exported"; !strings.Contains(errs[0].Error(), want) {
+		t.Errorf("got error %q, want it to contain %q", errs[0], want)
 	}
 }
