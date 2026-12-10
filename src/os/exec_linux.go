@@ -13,7 +13,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 // The only signal values guaranteed to be present in the os package on all
@@ -218,18 +217,8 @@ func (p *Process) wait() (*ProcessState, error) {
 	}
 	waitChild(p.Pid)
 	if h := p.h; h != nil {
-		// Wait until the child is waitable without reaping it, then mark it
-		// done before its pid can be reused, as Go's os does.
-		var info [128]byte
-		err := ignoringEINTR(func() error {
-			_, _, e := syscall.Syscall6(syscall.SYS_WAITID, 1 /* P_PID */, uintptr(p.Pid),
-				uintptr(unsafe.Pointer(&info[0])), syscall.WEXITED|syscall.WNOWAIT, 0, 0)
-			if e != 0 {
-				return e
-			}
-			return nil
-		})
-		if err == nil {
+		// Mark the child done before wait4 frees its pid for reuse, as Go's os does.
+		if ready, _ := p.blockUntilWaitable(); ready {
 			h.sigMu.Lock()
 			h.done = true
 			h.sigMu.Unlock()

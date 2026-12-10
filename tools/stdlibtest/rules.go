@@ -57,8 +57,20 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("log")
 	r.skipPackage("log/slog")
 	r.skipPackage("testing/slogtest")
-	// Signal tests need signal_ignored and runtime_doAllThreadsSyscall.
-	r.skipPackage("os/signal")
+	// Unix signal runtime support is enabled for Linux stdlib tests.
+	if !linux {
+		r.skipPackage("os/signal")
+	} else {
+		// TestStop and TestNohup expect Go's default SIGUSR1 handler to ignore
+		// uncaught SIGUSR1; TestSignalTrace needs runtime/trace;
+		// TestTerminalSignal needs SysProcAttr.Setctty.
+		r.skipTests("os/signal",
+			"TestStop",
+			"TestNohup",
+			"TestSignalTrace",
+			"TestTerminalSignal",
+		)
+	}
 	// The plugin test programs fail to link libdl.
 	r.skipPackage("plugin")
 	// Conservative stack scanning keeps test pointers live across runtime.GC.
@@ -155,7 +167,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if !hosted && !wasi {
 		r.skipPackage("internal/testenv")
 	}
-	if !linux && !darwin && !wasi {
+	if !hosted && !wasi {
 		r.skipPackage("internal/xcoff")
 	}
 	if (!hosted && !wasi) || (hostOS == "windows" && wasi) {
@@ -242,14 +254,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			r.skipPackage("strings")
 		}
 		r.skipPackage("crypto/mldsa")
-		if !wasi {
+		if !wasi && !windows {
 			r.skipPackage("debug/dwarf")
 		}
 		if !windows && !wasi {
 			r.skipPackage("debug/elf")
-		}
-		if windows {
-			r.skipPackage("debug/pe")
 		}
 		r.skipPackage("go/parser")
 		r.skipPackage("net")
@@ -259,18 +268,18 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		}
 		r.skipPackage("path/filepath")
 
-		if !wasi {
-			// Windows File.ReadAt is a stub.
-			r.skipPackage("archive/zip")
+		if !windows && !wasi {
 			r.skipPackage("debug/plan9obj")
 		}
 		r.skipPackage("time") // Takes more than 25 minutes on Windows.
 	}
-
-	if windows {
-		r.skipPackage("debug/elf")
-		r.skipPackage("mime/multipart") // File.ReadAt is a stub.
+	if !linux && !darwin && !windows && !wasi {
+		r.skipPackage("archive/zip")
 	}
+	if windows && !opts.bench {
+		r.short("archive/zip")
+	}
+
 	if !hosted && !wasi {
 		r.skipPackage("mime/multipart")
 	}
@@ -610,6 +619,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
 		r.skipTests("time", "TestStopResult", "TestResetResult", "TestLongAdjustTimers")
 		r.skipTest("time", `^TestZeroTimer$/^impl=(func|cache)$`)
+		// Thousands of parallel subtests, one thread each.
+		r.skipTests("crypto/ecdh", "TestSecpECDHWycheproof", "TestSecpECDHSPKIWycheproof", "TestX25519ECDHWycheproof")
+		r.skipTests("crypto/ecdsa", "TestECDSAWycheproof")
 	}
 	// This test can exhaust Boehm's mark stack or Darwin's thread limit.
 	if hasTag("gc.boehm") || darwin {
@@ -645,16 +657,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("html/template", "TestMaxExecDepth")
 		r.skipTests("text/template", "TestMaxExecDepth")
 	}
-	// The ZIP filesystem needs File.ReadAt, a stub on Windows.
-	if windows {
-		r.skipTests("html/template", "TestParseZipFS")
-	}
 	// The Windows host volume mounted as the WASI root lacks /dev/null.
 	if hostOS == "windows" && (wasip1 || wasip2 || wasip3) {
 		r.skipTests("html/template", "TestEmptyTemplateHTML")
 	}
-	// TestWalkDir needs File.Chdir, a stub in src/os/file_windows.go.
 	if windows {
+		// TestBSSHasZeros invokes gcc through os/exec, unimplemented on Windows.
+		r.skipTests("debug/pe", "TestBSSHasZeros")
+		// TestWalkDir needs File.Chdir, a stub in src/os/file_windows.go.
 		r.skipTests("io/fs", "TestWalkDir")
 	}
 

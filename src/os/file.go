@@ -149,12 +149,13 @@ func (f *File) ReadAt(b []byte, offset int64) (n int, err error) {
 	}
 
 	for len(b) > 0 {
-		m, e := f.handle.ReadAt(b, offset)
+		m, e := fixCount(f.handle.ReadAt(b, offset))
 		if e != nil && f.wouldBlock(f.handle, e) {
 			if e = f.waitIO(f.handle, false); e == nil {
 				continue
 			}
 		}
+		n += m
 		if e != nil {
 			// TODO: want to always wrap, like upstream, but TestReadAtEOF compares against exactly io.EOF?
 			if e != io.EOF {
@@ -164,7 +165,6 @@ func (f *File) ReadAt(b []byte, offset int64) (n int, err error) {
 			}
 			break
 		}
-		n += m
 		b = b[m:]
 		offset += int64(m)
 	}
@@ -282,7 +282,7 @@ func (f *File) Seek(offset int64, whence int) (ret int64, err error) {
 	if f.handle == nil {
 		err = ErrClosed
 	} else {
-		ret, err = f.handle.Seek(offset, whence)
+		ret, err = f.seek(offset, whence)
 	}
 	if err != nil {
 		err = &PathError{Op: "seek", Path: f.name, Err: err}

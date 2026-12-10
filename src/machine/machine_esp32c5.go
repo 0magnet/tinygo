@@ -34,7 +34,7 @@ const cpuInterruptMapOffset = 16
 
 // interruptMap returns the interrupt matrix register of an interrupt source.
 func interruptMap(irq int) *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.INTERRUPT_CORE0.CORE_0_INTR_MAP0), irq*4))
+	return &esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[irq]
 }
 
 // CPUFrequency returns the current CPU frequency of the chip.
@@ -178,7 +178,7 @@ func inFunc(signal uint32) *volatile.Register32 {
 // mux returns the I/O mux configuration register corresponding to the given
 // GPIO pin.
 func (p Pin) mux() *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.IO_MUX.GPIO0), uintptr(p)*4))
+	return &esp.IO_MUX.GPIO[p]
 }
 
 // pin returns the PIN register corresponding to the given GPIO pin.
