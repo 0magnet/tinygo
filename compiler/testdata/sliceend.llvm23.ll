@@ -14,7 +14,7 @@ entry:
 }
 
 ; Function Attrs: nounwind
-define hidden { ptr, i32, i32 } @main.sliceTail(ptr %ints.data, i32 range(i32 0, 1073741824) %ints.len, i32 range(i32 0, 1073741824) %ints.cap, i32 %low, ptr %context) unnamed_addr #1 {
+define hidden { ptr, i32, i32 } @main.sliceTail(ptr %ints.data, i32 range(i32 0, 536870912) %ints.len, i32 range(i32 0, 536870912) %ints.cap, i32 %low, ptr %context) unnamed_addr #1 {
 entry:
   %slice.lowhigh = icmp ugt i32 %low, %ints.len
   br i1 %slice.lowhigh, label %slice.throw, label %slice.next
@@ -31,17 +31,17 @@ slice.next:                                       ; preds = %entry
   ret { ptr, i32, i32 } %7
 
 slice.throw:                                      ; preds = %entry
-  call void @runtime.slicePanic(ptr undef) #2
+  call void @runtime.slicePanic(ptr undef) #3
   br label %unwind.return
 
 unwind.return:                                    ; preds = %slice.throw
   ret { ptr, i32, i32 } undef
 }
 
-declare void @runtime.slicePanic(ptr) #0
+declare void @runtime.slicePanic(ptr) #2
 
 ; Function Attrs: nounwind
-define hidden { ptr, i32, i32 } @main.sliceTailMax(ptr %ints.data, i32 range(i32 0, 1073741824) %ints.len, i32 range(i32 0, 1073741824) %ints.cap, i32 %low, i32 %high, i32 %max, ptr %context) unnamed_addr #1 {
+define hidden { ptr, i32, i32 } @main.sliceTailMax(ptr %ints.data, i32 range(i32 0, 536870912) %ints.len, i32 range(i32 0, 536870912) %ints.cap, i32 %low, i32 %high, i32 %max, ptr %context) unnamed_addr #1 {
 entry:
   %slice.lowhigh = icmp ugt i32 %low, %high
   %slice.highmax = icmp ugt i32 %high, %max
@@ -62,7 +62,7 @@ slice.next:                                       ; preds = %entry
   ret { ptr, i32, i32 } %7
 
 slice.throw:                                      ; preds = %entry
-  call void @runtime.slicePanic(ptr undef) #2
+  call void @runtime.slicePanic(ptr undef) #3
   br label %unwind.return
 
 unwind.return:                                    ; preds = %slice.throw
@@ -91,18 +91,18 @@ slice.next2:                                      ; preds = %slice.next
   ret { ptr, i32, i32 } %5
 
 slice.throw:                                      ; preds = %entry
-  call void @runtime.nilPanic(ptr undef) #2
+  call void @runtime.nilPanic(ptr undef) #3
   br label %unwind.return
 
 unwind.return:                                    ; preds = %slice.throw1, %slice.throw
   ret { ptr, i32, i32 } undef
 
 slice.throw1:                                     ; preds = %slice.next
-  call void @runtime.slicePanic(ptr undef) #2
+  call void @runtime.slicePanic(ptr undef) #3
   br label %unwind.return
 }
 
-declare void @runtime.nilPanic(ptr) #0
+declare void @runtime.nilPanic(ptr) #2
 
 ; Function Attrs: nounwind
 define hidden %runtime._string @main.stringTail(ptr readonly %s.data, i32 range(i32 0, -2147483648) %s.len, i32 %low, ptr %context) unnamed_addr #1 {
@@ -120,7 +120,7 @@ slice.next:                                       ; preds = %entry
   ret %runtime._string %5
 
 slice.throw:                                      ; preds = %entry
-  call void @runtime.slicePanic(ptr undef) #2
+  call void @runtime.slicePanic(ptr undef) #3
   br label %unwind.return
 
 unwind.return:                                    ; preds = %slice.throw
@@ -128,7 +128,7 @@ unwind.return:                                    ; preds = %slice.throw
 }
 
 ; Function Attrs: nounwind
-define hidden { ptr, i32, i32 } @main.sliceConstMax(ptr %ints.data, i32 range(i32 0, 1073741824) %ints.len, i32 range(i32 0, 1073741824) %ints.cap, i32 %low, ptr %context) unnamed_addr #1 {
+define hidden { ptr, i32, i32 } @main.sliceConstMax(ptr %ints.data, i32 range(i32 0, 536870912) %ints.len, i32 range(i32 0, 536870912) %ints.cap, i32 %low, ptr %context) unnamed_addr #1 {
 entry:
   %0 = add i32 %low, 2
   %slice.lowmax = icmp ugt i32 %low, -3
@@ -144,7 +144,7 @@ slice.next:                                       ; preds = %entry
   ret { ptr, i32, i32 } %4
 
 slice.throw:                                      ; preds = %entry
-  call void @runtime.slicePanic(ptr undef) #2
+  call void @runtime.slicePanic(ptr undef) #3
   br label %unwind.return
 
 unwind.return:                                    ; preds = %slice.throw
@@ -153,4 +153,5 @@ unwind.return:                                    ; preds = %slice.throw
 
 attributes #0 = { "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
 attributes #1 = { nounwind "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" }
-attributes #2 = { nounwind }
+attributes #2 = { "target-features"="+bulk-memory,+bulk-memory-opt,+call-indirect-overlong,+mutable-globals,+nontrapping-fptoint,+sign-ext,-multivalue,-reference-types" "tinygo-noheap" }
+attributes #3 = { nounwind }
