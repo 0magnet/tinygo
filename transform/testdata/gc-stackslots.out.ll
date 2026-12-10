@@ -277,6 +277,34 @@ define ptr @getAndCallWithMemAttr() {
   ret ptr %ptr
 }
 
+declare { ptr, ptr } @getInterface()
+
+declare void @usePointer(ptr)
+
+define void @siblingExtract(i1 %cond) {
+entry:
+  %gc.stackobject = alloca [1 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %0 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr null, ptr %0, align 4
+  %itf = call { ptr, ptr } @getInterface()
+  %1 = extractvalue { ptr, ptr } %itf, 1
+  %2 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %1, ptr %2, align 4
+  %itf.data = extractvalue { ptr, ptr } %itf, 1
+  call void @usePointer(ptr %itf.data)
+  %unused = call ptr @runtime.alloc(i32 4, ptr inttoptr (i32 3 to ptr))
+  br i1 %cond, label %later, label %done
+
+later:
+  %itf.data2 = extractvalue { ptr, ptr } %itf, 1
+  call void @usePointer(ptr %itf.data2)
+  br label %done
+
+done:
+  ret void
+}
+
 define { ptr, i32, i32 } @getSlice() {
   ret { ptr, i32, i32 } { ptr @someGlobal, i32 8, i32 8 }
 }
