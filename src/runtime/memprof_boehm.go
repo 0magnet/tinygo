@@ -64,7 +64,7 @@ func memProfTake(ptr unsafe.Pointer, size, pc uintptr) {
 		// table makes bdwgc collect before it grows, see GC_grow_table, and as
 		// most samples die that was a collection every thousand or so samples.
 		for i := range memProfSamples {
-			libgc_general_register_disappearing_link(unsafe.Pointer(&memProfSamples[i].obj), s)
+			libgc_register_disappearing_link(unsafe.Pointer(&memProfSamples[i].obj), uintptr(s))
 		}
 		for i := range memProfSamples {
 			libgc_unregister_disappearing_link(unsafe.Pointer(&memProfSamples[i].obj))
@@ -98,7 +98,7 @@ func memProfTake(ptr unsafe.Pointer, size, pc uintptr) {
 		s.obj = uintptr(ptr)
 		s.site = site
 		s.weight = weight
-		if libgc_general_register_disappearing_link(unsafe.Pointer(&s.obj), ptr) != 0 {
+		if libgc_register_disappearing_link(unsafe.Pointer(&s.obj), uintptr(ptr)) != 0 {
 			s.obj = 0
 		}
 		memProfCursor = j + 1
@@ -143,9 +143,6 @@ func freeOSMemory() {
 	gcResumeWorld()
 	gcLock.Unlock()
 }
-
-//export GC_general_register_disappearing_link
-func libgc_general_register_disappearing_link(link, obj unsafe.Pointer) int32
 
 //export GC_unregister_disappearing_link
 func libgc_unregister_disappearing_link(link unsafe.Pointer) int32
