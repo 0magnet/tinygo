@@ -6,14 +6,23 @@ import (
 	"os"
 )
 
-// zeroWasmFrames makes each function that may pause clear its new stack frame,
-// so words left there by earlier deeper calls do not pin objects while paused.
-func zeroWasmFrames(path string, bulkMemory bool) error {
+// wasmFrameRewrite says what rewriteWasmFrames adds to the stack frames.
+type wasmFrameRewrite struct {
+	// zero makes each function that may pause clear its new stack frame, so
+	// words left there by earlier deeper calls do not pin objects while paused.
+	zero       bool
+	bulkMemory bool
+	// stackCheck calls tinygo_stack_overflow before a frame would go below
+	// tinygo_stack_limit, instead of letting it overwrite the heap.
+	stackCheck bool
+}
+
+func rewriteWasmFrames(path string, opts wasmFrameRewrite) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	out, err := zeroWasmFramesBytes(data, bulkMemory)
+	out, err := rewriteWasmFramesBytes(data, opts)
 	if err != nil || out == nil {
 		return err
 	}
@@ -112,12 +121,25 @@ type wasmFrame struct {
 	size  int64
 }
 
+// wasmAlloc is a global.get SP, i32.const size, i32.sub sequence, the start
+// of every constant sized frame whether or not the function stores SP back.
+// When the frame address is then kept in a local, after is the offset just
+// past local.set L or past local.tee L, global.set SP.
+type wasmAlloc struct {
+	at    int // offset in the body of the global.get
+	sub   int // offset of the i32.sub
+	after int
+	local uint64
+	size  int64
+}
+
 type wasmFunc struct {
 	body     []byte // locals and code, without the size prefix
 	callees  []uint64
 	indirect []uint64 // type indices of its indirect calls
 	ok       bool
 	frames   []wasmFrame
+	allocs   []wasmAlloc
 }
 
 // decodeWasmFunc records the calls of a function body and the places where it
@@ -131,13 +153,15 @@ func decodeWasmFunc(body []byte, sp uint64) wasmFunc {
 	}
 	type inst struct {
 		op  byte
+		at  int
 		imm int64
 	}
 	var prev [3]inst
-	push := func(op byte, imm int64) {
-		prev[0], prev[1], prev[2] = prev[1], prev[2], inst{op, imm}
+	push := func(op byte, imm int64, at int) {
+		prev[0], prev[1], prev[2] = prev[1], prev[2], inst{op: op, at: at, imm: imm}
 	}
 	for r.p < len(body) && r.err == nil {
+		at := r.p
 		op := r.byte()
 		var imm int64
 		switch {
@@ -200,15 +224,58 @@ func decodeWasmFunc(body []byte, sp uint64) wasmFunc {
 			// SIMD, atomics, exceptions and the like are not expected here.
 			return wasmFunc{}
 		}
-		push(op, imm)
+		if n := len(f.allocs); n != 0 && f.allocs[n-1].after == 0 {
+			last := &f.allocs[n-1]
+			if op == 0x21 && prev[2].op == 0x6b && prev[2].at == last.sub {
+				last.after, last.local = r.p, uint64(imm)
+			} else if op == 0x24 && uint64(imm) == sp && prev[2].op == 0x22 && prev[1].op == 0x6b && prev[1].at == last.sub {
+				last.after, last.local = r.p, uint64(prev[2].imm)
+			}
+		}
+		if op == 0x6b && prev[1].op == 0x23 && uint64(prev[1].imm) == sp && prev[2].op == 0x41 && prev[2].imm > 0 {
+			f.allocs = append(f.allocs, wasmAlloc{at: prev[1].at, sub: at, size: prev[2].imm})
+		}
+		push(op, imm, at)
 	}
 	f.ok = r.err == nil
 	return f
 }
 
-// zeroWasmFramesBytes returns the rewritten module, or nil when there is
+// errWasmStackCheckNames is returned when the stack check cannot find the
+// runtime's limit global and overflow function in the name section.
+var errWasmStackCheckNames = errors.New("wasm: no tinygo_stack_limit or tinygo_stack_overflow in the name section")
+
+// wasmNames returns the index of each function and global named in the name
+// section that is in want.
+// https://webassembly.github.io/spec/core/appendix/custom.html#name-section
+func wasmNames(content []byte, wantFunc, wantGlobal string) (fn, global uint64, err error) {
+	fn, global = ^uint64(0), ^uint64(0)
+	r := &wasmReader{b: content}
+	for r.p < len(content) && r.err == nil {
+		id := r.byte()
+		sub := &wasmReader{b: r.bytes(int(r.leb()))}
+		if id != 1 && id != 7 { // function and global names
+			continue
+		}
+		for n := sub.leb(); n > 0 && sub.err == nil; n-- {
+			idx := sub.leb()
+			name := string(sub.bytes(int(sub.leb())))
+			if id == 1 && name == wantFunc {
+				fn = idx
+			} else if id == 7 && name == wantGlobal {
+				global = idx
+			}
+		}
+		if sub.err != nil {
+			return fn, global, sub.err
+		}
+	}
+	return fn, global, r.err
+}
+
+// rewriteWasmFramesBytes returns the rewritten module, or nil when there is
 // nothing to change.
-func zeroWasmFramesBytes(data []byte, bulkMemory bool) ([]byte, error) {
+func rewriteWasmFramesBytes(data []byte, opts wasmFrameRewrite) ([]byte, error) {
 	if len(data) < 8 || !bytes.Equal(data[:4], []byte("\x00asm")) {
 		return nil, errWasmDecode
 	}
@@ -239,6 +306,7 @@ func zeroWasmFramesBytes(data []byte, bulkMemory bool) ([]byte, error) {
 	unwindImport := ^uint64(0)
 	sp := ^uint64(0)
 	codeSection := -1
+	overflowFunc, limitGlobal := ^uint64(0), ^uint64(0)
 	for i, s := range sections {
 		r := &wasmReader{b: data[:s.end], p: s.start}
 		switch s.id {
@@ -321,12 +389,23 @@ func zeroWasmFramesBytes(data []byte, bulkMemory bool) ([]byte, error) {
 			if r.leb() > 0 && r.byte() == 0x7f && r.byte() == 1 && numGlobalImports == 0 {
 				sp = 0
 			}
+		case 0: // custom
+			if opts.stackCheck && string(r.bytes(int(r.leb()))) == "name" {
+				var err error
+				overflowFunc, limitGlobal, err = wasmNames(data[r.p:s.end], "tinygo_stack_overflow", "tinygo_stack_limit")
+				if err != nil {
+					return nil, err
+				}
+			}
 		case 10:
 			codeSection = i
 		}
 		if r.err != nil {
 			return nil, r.err
 		}
+	}
+	if opts.stackCheck && (overflowFunc == ^uint64(0) || limitGlobal == ^uint64(0)) {
+		return nil, errWasmStackCheckNames
 	}
 	if sp == ^uint64(0) || unwindImport == ^uint64(0) || codeSection < 0 {
 		return nil, nil
@@ -432,13 +511,29 @@ func zeroWasmFramesBytes(data []byte, bulkMemory bool) ([]byte, error) {
 	changed := false
 	for i, f := range funcs {
 		body := f.body
-		if f.ok && mayPause[i] && len(f.frames) != 0 {
+		var frames []wasmFrame
+		var allocs []wasmAlloc
+		if f.ok && opts.zero && mayPause[i] {
+			frames = f.frames
+		}
+		if f.ok && opts.stackCheck {
+			allocs = f.allocs
+		}
+		if len(frames) != 0 || len(allocs) != 0 {
 			var nb []byte
 			last := 0
-			for _, fr := range f.frames {
-				nb = append(nb, body[last:fr.at]...)
-				nb = appendFrameClear(nb, fr.local, fr.size, bulkMemory)
-				last = fr.at
+			for len(frames) != 0 || len(allocs) != 0 {
+				if len(allocs) != 0 && (len(frames) == 0 || allocs[0].pos() <= frames[0].at) {
+					nb = append(nb, body[last:allocs[0].pos()]...)
+					nb = appendStackCheck(nb, allocs[0], sp, limitGlobal, overflowFunc)
+					last = allocs[0].pos()
+					allocs = allocs[1:]
+				} else {
+					nb = append(nb, body[last:frames[0].at]...)
+					nb = appendFrameClear(nb, frames[0].local, frames[0].size, opts.bulkMemory)
+					last = frames[0].at
+					frames = frames[1:]
+				}
 			}
 			body = append(nb, body[last:]...)
 			changed = true
@@ -482,4 +577,33 @@ func appendFrameClear(b []byte, local uint64, size int64, bulkMemory bool) []byt
 		}
 	}
 	return b
+}
+
+// pos returns where the check for the frame goes: after the frame address is
+// stored in a local, or else before the frame is computed.
+func (a wasmAlloc) pos() int {
+	if a.after != 0 {
+		return a.after
+	}
+	return a.at
+}
+
+// appendStackCheck appends code that calls overflow when the frame of a would
+// start below the limit global.
+func appendStackCheck(b []byte, a wasmAlloc, sp, limit, overflow uint64) []byte {
+	if a.after != 0 {
+		b = append(b, 0x20) // local.get L
+		b = appendLEB(b, a.local)
+	} else {
+		b = append(b, 0x23) // global.get SP
+		b = appendLEB(b, sp)
+		b = append(b, 0x41) // i32.const size
+		b = appendSLEB(b, a.size)
+		b = append(b, 0x6b) // i32.sub
+	}
+	b = append(b, 0x23) // global.get limit
+	b = appendLEB(b, limit)
+	b = append(b, 0x49, 0x04, 0x40, 0x10) // i32.lt_u, if, call overflow
+	b = appendLEB(b, overflow)
+	return append(b, 0x0b) // end
 }

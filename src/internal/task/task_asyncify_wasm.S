@@ -164,6 +164,46 @@ tinygo_set_panic_rewind_stack_pointer:
     return
     end_function
 
+// tinygo_stack_limit is the lowest address the current goroutine's frames may
+// use, or 0 on the system stack. The linker checks every stack frame against
+// it, see builder/wasmframes.go.
+.section .globals,"",@
+.globaltype tinygo_stack_limit, i32
+.globl tinygo_stack_limit
+.hidden tinygo_stack_limit
+tinygo_stack_limit:
+
+.section .text.tinygo_stack_limit_set,"",@
+.global tinygo_stack_limit_set
+.hidden tinygo_stack_limit_set
+.type tinygo_stack_limit_set,@function
+tinygo_stack_limit_set: // func stackLimitSet(limit uintptr)
+    .functype tinygo_stack_limit_set (i32) -> ()
+    local.get 0
+    global.set tinygo_stack_limit
+    return
+    end_function
+
+.functype tinygo_stack_overflow_system_stack () -> (i32)
+.functype tinygo_stack_overflow_fatal () -> ()
+
+// tinygo_stack_overflow is called by a frame that would cross the limit. The
+// frames below the limit belong to the heap, so report from the system stack.
+.section .text.tinygo_stack_overflow,"",@
+.global tinygo_stack_overflow
+.hidden tinygo_stack_overflow
+.type tinygo_stack_overflow,@function
+tinygo_stack_overflow:
+    .functype tinygo_stack_overflow () -> ()
+    i32.const 0
+    global.set tinygo_stack_limit
+    call tinygo_stack_overflow_system_stack
+    global.set __stack_pointer
+    call tinygo_stack_overflow_fatal
+    unreachable
+    end_function
+
+
         .hidden tinygo_rewinding                # @tinygo_rewinding
         .type   tinygo_rewinding,@object
         .section        .bss.tinygo_rewinding,"",@

@@ -148,7 +148,7 @@ func Pause() {
 	// stack. Frames that went past it may have skipped the canary, and the
 	// unwind would then trap in asyncify with no message.
 	if *currentTask.state.canaryPtr != stackCanary || getCurrentStackPointer() < uintptr(currentTask.state.asyncifysp) {
-		runtimeFatal("goroutine stack overflow; build with a larger -stack-size")
+		stackOverflow()
 	}
 
 	currentTask.state.unwind()
@@ -220,6 +220,41 @@ func tinygoPanicReplay(replay, target uintptr)
 //export tinygo_unwind
 func (*stackState) unwind()
 
+// stackLimitMargin keeps frames clear of the canary and covers the up to 63
+// bytes that a frame realigned to 64 bytes may reach below its own size.
+const stackLimitMargin = 64
+
+// systemStackPointer is the stack pointer of the outermost Resume.
+var systemStackPointer uintptr
+
+// stackOverflow reports a stack overflow from the system stack. It is also
+// called by the frames that the linker checks, see builder/wasmframes.go.
+//
+//export tinygo_stack_overflow
+func stackOverflow()
+
+//export tinygo_stack_limit_set
+func stackLimitSet(limit uintptr)
+
+// stackLimitOf returns the lowest address the frames of t may use.
+func stackLimitOf(t *Task) uintptr {
+	if t == nil {
+		return 0
+	}
+	return t.state.stackBase + stackLimitMargin
+}
+
+//export tinygo_stack_overflow_system_stack
+func stackOverflowSystemStack() uintptr {
+	return systemStackPointer
+}
+
+//export tinygo_stack_overflow_fatal
+func stackOverflowFatal() {
+	currentTask = nil
+	runtimeFatal("goroutine stack overflow; build with a larger -stack-size")
+}
+
 // Resume the task until it pauses or completes.
 // This may only be called from the scheduler.
 func (t *Task) Resume() {
@@ -228,11 +263,13 @@ func (t *Task) Resume() {
 	if prevTask == nil {
 		// Save the system stack pointer.
 		saveStackPointer()
+		systemStackPointer = getCurrentStackPointer()
 	}
 	t.gcData.swap()
 	t.shadowData.swap()
 	currentTask = t
 	t.state.running = true
+	stackLimitSet(stackLimitOf(t))
 	if !t.state.launched {
 		t.state.launch()
 		t.state.launched = true
@@ -240,6 +277,7 @@ func (t *Task) Resume() {
 		t.state.rewind()
 	}
 	t.state.running = false
+	stackLimitSet(stackLimitOf(prevTask))
 	currentTask = prevTask
 	t.gcData.swap()
 	t.shadowData.swap()

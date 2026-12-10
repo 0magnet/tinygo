@@ -1104,12 +1104,19 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 				var args []string
 
 				if config.Scheduler() == "asyncify" {
-					args = append(args, "--asyncify")
-					if gc := config.GC(); gc == "conservative" || gc == "precise" {
+					// The overflow check calls tinygo_stack_overflow, which never
+					// returns, so asyncify need not instrument its callers.
+					args = append(args, "--asyncify", "--pass-arg=asyncify-removelist@tinygo_stack_overflow")
+					gc := config.GC()
+					opts := wasmFrameRewrite{
 						// Paused stacks are scanned, so frames must not keep stale words.
-						if err := zeroWasmFrames(result.Binary, strings.Contains(config.Features(), "+bulk-memory")); err != nil {
-							return fmt.Errorf("could not clear wasm stack frames: %w", err)
-						}
+						zero:       gc == "conservative" || gc == "precise",
+						bulkMemory: strings.Contains(config.Features(), "+bulk-memory"),
+						// Goroutine stacks are heap objects with no guard below them.
+						stackCheck: true,
+					}
+					if err := rewriteWasmFrames(result.Binary, opts); err != nil {
+						return fmt.Errorf("could not rewrite wasm stack frames: %w", err)
 					}
 				}
 
