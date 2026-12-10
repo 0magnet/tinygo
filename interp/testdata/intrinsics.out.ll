@@ -32,18 +32,7 @@ target triple = "x86_64--linux"
 @fshlI128Result = local_unnamed_addr global [16 x i8] zeroinitializer
 
 define void @runtime.initAll() local_unnamed_addr {
-  %input = call i32 @unknown()
-  %r = call i32 @llvm.fshl.i32(i32 %input, i32 1, i32 5)
-  store i32 %r, ptr @fshlUnknownResult, align 4
-  %r1 = call i1 @llvm.fshl.i1(i1 true, i1 false, i1 false)
-  store i1 %r1, ptr @fshlI1Result, align 1
-  %r2 = call i1 @llvm.fshr.i1(i1 true, i1 false, i1 false)
-  store i1 %r2, ptr @fshrI1Result, align 1
-  %r3 = call i64 @llvm.fshl.i64(i64 ptrtoint (ptr @ptrTarget to i64), i64 ptrtoint (ptr @ptrTarget to i64), i64 13)
-  store i64 %r3, ptr @fshlPtrOperandResult, align 8
-  %r4 = call i64 @llvm.fshl.i64(i64 1, i64 2, i64 ptrtoint (ptr @ptrTarget to i64))
-  store i64 %r4, ptr @fshlPtrShiftResult, align 8
-  call fastcc void @testFshlI128()
+  call fastcc void @"main.init#interp"()
   ret void
 }
 
@@ -66,5 +55,22 @@ declare i64 @llvm.fshl.i64(i64, i64, i64) #0
 declare i128 @llvm.fshl.i128(i128, i128, i128) #0
 
 declare i1 @llvm.fshr.i1(i1, i1, i1) #0
+
+define internal fastcc void @"main.init#interp"() unnamed_addr {
+entry:
+  %input = call i32 @unknown()
+  %r = call i32 @llvm.fshl.i32(i32 %input, i32 1, i32 5)
+  store i32 %r, ptr @fshlUnknownResult, align 4
+  %r1 = call i1 @llvm.fshl.i1(i1 true, i1 false, i1 false)
+  store i1 %r1, ptr @fshlI1Result, align 1
+  %r2 = call i1 @llvm.fshr.i1(i1 true, i1 false, i1 false)
+  store i1 %r2, ptr @fshrI1Result, align 1
+  %r3 = call i64 @llvm.fshl.i64(i64 ptrtoint (ptr @ptrTarget to i64), i64 ptrtoint (ptr @ptrTarget to i64), i64 13)
+  store i64 %r3, ptr @fshlPtrOperandResult, align 8
+  %r4 = call i64 @llvm.fshl.i64(i64 1, i64 2, i64 ptrtoint (ptr @ptrTarget to i64))
+  store i64 %r4, ptr @fshlPtrShiftResult, align 8
+  call fastcc void @testFshlI128()
+  ret void
+}
 
 attributes #0 = { nocallback nofree nounwind speculatable willreturn memory(none) }
