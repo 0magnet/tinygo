@@ -1,4 +1,4 @@
-//go:build !tinygo.wasi
+//go:build !tinygo.wasi && !js
 
 package os
 
