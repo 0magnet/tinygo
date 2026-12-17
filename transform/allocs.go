@@ -289,7 +289,12 @@ func FormatAllocCover(pos token.Position) string {
 // valueEscapesAt returns the instruction where the given value may escape and a
 // nil llvm.Value if it definitely doesn't. The value must be an instruction.
 func valueEscapesAt(value llvm.Value, targetData llvm.TargetData) llvm.Value {
-	analysis := escapeAnalysis{
+	return newEscapeAnalysis(value, targetData).valueEscapesAt(value, false).escapeAt
+}
+
+// newEscapeAnalysis returns an analysis for the allocation value.
+func newEscapeAnalysis(value llvm.Value, targetData llvm.TargetData) *escapeAnalysis {
+	return &escapeAnalysis{
 		targetData: targetData,
 		visiting:   make(map[llvm.Value]visit),
 		results:    make(map[escapeKey]escapeResult),
@@ -302,7 +307,6 @@ func valueEscapesAt(value llvm.Value, targetData llvm.TargetData) llvm.Value {
 		// slot, so older objects must not stay reachable through a PHI.
 		originInCycle: value.InstructionParent().InCycle(),
 	}
-	return analysis.valueEscapesAt(value, false).escapeAt
 }
 
 type escapeKey struct {
@@ -988,6 +992,8 @@ func lineLengthAt(filename string, lineNumber int) int {
 // does not let it escape. Go's escape analysis runs after inlining and gets
 // this for free.
 func InlineAllocConstructors(mod llvm.Module, maxStackAlloc uint64) error {
+	targetData := llvm.NewTargetData(mod.DataLayout())
+	defer targetData.Dispose()
 	const maxInstructions = 40
 	kindAlwaysInline := llvm.AttributeKindID("alwaysinline")
 	kindNoInline := llvm.AttributeKindID("noinline")
@@ -1016,10 +1022,7 @@ func InlineAllocConstructors(mod llvm.Module, maxStackAlloc uint64) error {
 				if size := inlineCandidateSize(fn); size < 0 || size > maxInstructions {
 					continue
 				}
-				analysis := escapeAnalysis{
-					visiting: make(map[llvm.Value]struct{}),
-					results:  make(map[escapeKey]escapeResult),
-				}
+				analysis := newEscapeAnalysis(heapalloc, targetData)
 				result := analysis.valueEscapesAt(heapalloc, true)
 				if !result.escapeAt.IsNil() || !result.returned {
 					continue
