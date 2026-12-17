@@ -28,6 +28,17 @@ type state struct {
 	stack stackInfo
 }
 
+// releaseRoots drops the stack, GC root and defer references of an exited task
+// so the GC can reclaim them. It does not take gcLock (see PauseLocked).
+func (t *Task) releaseRoots() {
+	if !t.Exited {
+		return
+	}
+	t.state = state{}
+	t.gcData = gcData{}
+	t.DeferFrame = nil
+}
+
 //export tinygo_task_exit
 func taskExit() {
 	exit(false, nil)

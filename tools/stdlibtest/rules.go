@@ -9,7 +9,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	wasm := hasTag("tinygo.wasm")
 	wasi := hasTag("tinygo.wasi")
 	browser := wasm && !wasi
-	qemu := baremetal && hasTag("virt") && hasTag("qemu")
+	qemu := baremetal && hasTag("tinygo.riscv") && hasTag("qemu")
 	wasip1 := target.GOOS == "wasip1"
 	wasip2 := hasTag("wasip2")
 	wasip3 := hasTag("wasip3")
@@ -276,9 +276,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if !linux && !darwin && !windows && !wasi {
 		r.skipPackage("archive/zip")
 	}
-	if windows && !opts.bench {
-		r.short("archive/zip")
-	}
 
 	if !hosted && !wasi {
 		r.skipPackage("mime/multipart")
@@ -424,6 +421,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if opts.bench || (opts.mode != modeFull && !wasi) {
 		r.skipPackage("io/fs")
 	}
+	if opts.mode == modeFull && !opts.bench && hosted && !wasi {
+		r.includePackage("./tests/escapeallocs")
+	}
 	if !opts.bench && (wasip1 || ((wasip2 || wasip3) && opts.mode == modeFast)) {
 		r.includePackage("./tests/runtime_wasi")
 	}
@@ -440,13 +440,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		}
 	}
 
-	if wasi && !opts.bench {
-		r.short("archive/zip")
-	}
 	if hosted && !opts.bench && (opts.mode == modeFull || opts.mode == modeFast) {
 		r.parallel("archive/zip", 1)
 	}
 	if !opts.bench {
+		r.short("archive/zip")
 		if wasi {
 			r.short("compress/flate")
 		}
@@ -518,7 +516,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipTests("fmt", "TestCountMallocs")
 	r.skipTests("math/big", "TestNewIntAllocs")
 	r.skipTests("mime", "TestLookupMallocs")
-	if opts.mode == modeFull || opts.mode == modeFast || wasm {
+	if (opts.mode == modeFull && !(hosted && !wasi)) || opts.mode == modeFast || wasm {
 		r.skipTests("net/netip", "TestAddrStringAllocs")
 		r.skipTest("net/netip", `^TestNoAllocs$/^(Addr.IsGlobalUnicast|Addr.IsInterfaceLocalMulticast|Addr.IsLinkLocalMulticast|Addr.IsLinkLocalUnicast|Addr.IsPrivate)$|^TestNoAllocs$/^Addr\.Zone$/^6zone$`)
 	}
@@ -626,6 +624,17 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// This test can exhaust Boehm's mark stack or Darwin's thread limit.
 	if hasTag("gc.boehm") || darwin {
 		r.skipTests("internal/synctest", "TestWaitGroupManyBubbles")
+	}
+	blockGC := hasTag("gc.precise") || hasTag("gc.conservative")
+	// The block GCs stop with out of memory instead of failing these huge allocations.
+	if hosted && blockGC {
+		r.skipTests("crypto/sha3", "TestCSHAKELargeS")
+		r.skipTests("image/png", "TestDimensionOverflow")
+	}
+	// These allocation counts are higher with the block GCs on macOS.
+	if darwin && blockGC {
+		r.skipTests("encoding/json", "TestUnmarshalRepeatedErrorAllocs")
+		r.skipTests("internal/mediatype", "TestAllocs")
 	}
 	// Bubble ownership checks start subprocesses.
 	if !linux {

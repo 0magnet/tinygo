@@ -40,6 +40,13 @@ SECTIONS
         _stack1_top = .;
     } >RAM
 
+    /* Not zeroed at startup, so values survive a reset. Used by machine/deepsleep. */
+    .retained (NOLOAD) :
+    {
+        . = ALIGN(4);
+        *(.retained .retained.*)
+    } >RAM
+
     /* Start address (in flash) of .data, used by startup code. */
     _sidata = LOADADDR(.data);
 
@@ -78,8 +85,6 @@ SECTIONS
 /* For the memory allocator. */
 _heap_start = _ebss;
 _heap_end = ORIGIN(RAM) + LENGTH(RAM);
-_globals_start = _sdata;
-_globals_end = _ebss;
 
 /* For the flash API */
 __flash_data_start = LOADADDR(.data) + SIZEOF(.data);

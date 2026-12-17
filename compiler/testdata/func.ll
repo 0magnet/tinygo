@@ -6,8 +6,15 @@ target triple = "wasm32-unknown-wasip1"
 declare void @runtime.trackPointer(ptr readonly captures(none), ptr, ptr) #0
 
 ; Function Attrs: nounwind
-define hidden void @main.init(ptr %context) unnamed_addr #1 {
+define internal void @"main.init$vars"(ptr %context) unnamed_addr #1 {
 entry:
+  ret void
+}
+
+; Function Attrs: nounwind
+define hidden void @main.init(ptr %0) unnamed_addr #1 {
+entry:
+  call void @"main.init$vars"(ptr undef)
   ret void
 }
 
@@ -34,7 +41,7 @@ declare void @runtime.nilPanic(ptr) #2
 ; Function Attrs: nounwind
 define hidden void @main.bar(ptr %context) unnamed_addr #1 {
 entry:
-  call void @main.foo(ptr undef, ptr nonnull @main.someFunc, ptr undef)
+  call void @main.foo(ptr null, ptr nonnull @main.someFunc, ptr undef)
   ret void
 }
 

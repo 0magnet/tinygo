@@ -8,7 +8,6 @@ import (
 	"runtime/interrupt"
 	"runtime/volatile"
 	"sync"
-	"unsafe"
 )
 
 const deviceName = esp.Device
@@ -20,16 +19,15 @@ const xtalClock = 40_000000       // 40MHz
 const apbClock = 80_000000        // 80MHz
 const cryptoPWMClock = 160_000000 // 160MHz
 
+const numCores = 2
+
 // CurrentCore returns the core number the call was made from.
 func CurrentCore() int {
-	return int(currentCPU())
+	return int(esp.CurrentCPU() % numCores)
 }
 
-//go:linkname currentCPU runtime.currentCPU
-func currentCPU() uint32
-
 // NumCores returns number of cores available on the device.
-func NumCores() int { return 2 }
+func NumCores() int { return numCores }
 
 // CPUFrequency returns the CPU frequency set by the runtime at boot.
 func CPUFrequency() uint32 {
@@ -251,13 +249,13 @@ func (p Pin) mux() *volatile.Register32 {
 // outFunc returns the FUNCx_OUT_SEL_CFG register used for configuring the
 // output function selection.
 func (p Pin) outFunc() *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.GPIO.FUNC0_OUT_SEL_CFG), uintptr(p)*4))
+	return &esp.GPIO.FUNC_OUT_SEL_CFG[p]
 }
 
 // inFunc returns the FUNCy_IN_SEL_CFG register used for configuring the input
 // function selection.
 func inFunc(signal uint32) *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.GPIO.FUNC0_IN_SEL_CFG), uintptr(signal)*4))
+	return &esp.GPIO.FUNC_IN_SEL_CFG[signal]
 }
 
 // Set the pin to high or low.
@@ -317,7 +315,7 @@ func (p Pin) Get() bool {
 }
 
 func (p Pin) pinReg() *volatile.Register32 {
-	return (*volatile.Register32)(unsafe.Add(unsafe.Pointer(&esp.GPIO.PIN0), uintptr(p)*4))
+	return &esp.GPIO.PIN[p]
 }
 
 const maxPin = 49

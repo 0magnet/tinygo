@@ -320,6 +320,23 @@ func Test(pkgName string, standardPackage bool, stdout, stderr io.Writer, option
 	if testConfig.Shuffle != "" {
 		flags = append(flags, "-test.shuffle="+testConfig.Shuffle)
 	}
+	if testConfig.CPUProfile != "" {
+		// The test binary runs in the package directory (cmd.Dir below), but
+		// go test writes the profile where it was invoked, so a relative path
+		// has to be made absolute here rather than left to the binary.
+		cpuprofile := testConfig.CPUProfile
+		if !filepath.IsAbs(cpuprofile) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return false, err
+			}
+			cpuprofile = filepath.Join(wd, cpuprofile)
+		}
+		flags = append(flags, "-test.cpuprofile="+cpuprofile)
+	}
+	if testConfig.Timeout != 0 {
+		flags = append(flags, "-test.timeout="+testConfig.Timeout.String())
+	}
 
 	// Set the benchmark header values at link time.
 	testingGlobals := map[string]string{"benchPkgName": strings.TrimSuffix(pkgName, ".test")}
@@ -359,7 +376,7 @@ func Test(pkgName string, standardPackage bool, stdout, stderr io.Writer, option
 	var importPath string
 	_, err = buildAndRunTo(pkgName, buildOutpath, config, output, flags, nil, 0, func(cmd *exec.Cmd, result *builder.BuildResult) error {
 		importPath = strings.TrimSuffix(result.ImportPath, ".test")
-		if (testConfig.CompileOnly || outpath != "") && result.Binary != "" {
+		if (testConfig.CompileOnly || outpath != "" || testConfig.CPUProfile != "") && result.Binary != "" {
 			// Write test binary to the specified file name.
 			// An empty result.Binary means a .o, .bc or .ll file was already written.
 			if outpath == "" {
@@ -724,6 +741,9 @@ func prepareFlashCommand(target *compileopts.TargetSpec, fileExt, binary, port s
 // Note: this command is expected to execute just before exiting, as it
 // modifies global state.
 func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Options) error {
+	if debugger == "lldb" {
+		options.DSYM = true
+	}
 	config, err := builder.NewConfig(options)
 	if err != nil {
 		return err
@@ -754,6 +774,9 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 	if err != nil {
 		return err
 	}
+	if result.KeepsLTO {
+		writeDSYM(result.Executable, tmpdir)
+	}
 
 	// Find a good way to run GDB.
 	gdbInterface, openocdInterface := config.Programmer()
@@ -765,6 +788,8 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 				gdbInterface = "mgba"
 			} else if emulator == "simavr" {
 				gdbInterface = "simavr"
+			} else if emulator == "wasmtime" {
+				gdbInterface = "wasmtime"
 			} else if strings.HasPrefix(emulator, "qemu-system-") {
 				gdbInterface = "qemu"
 			} else {
@@ -784,6 +809,7 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 	port := ""
 	var gdbCommands []string
 	var daemon *exec.Cmd
+	var wasmtimeStderr io.ReadCloser
 	emulator, err := config.Emulator(format, result.Binary)
 	if err != nil {
 		return err
@@ -878,6 +904,18 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 		daemon = executeCommand(config.Options, emulator[0], args...)
 		daemon.Stdout = os.Stdout
 		daemon.Stderr = os.Stderr
+	case "wasmtime":
+		if debugger != "lldb" {
+			return errors.New("WebAssembly debugging is only supported with lldb")
+		}
+		// Port 0 lets wasmtime pick a free port. It prints the address on stderr.
+		args := slices.Insert(emulator[1:], slices.Index(emulator[1:], "run")+1, "-g", "0")
+		daemon = executeCommand(config.Options, emulator[0], args...)
+		daemon.Stdout = os.Stdout
+		wasmtimeStderr, err = daemon.StderrPipe()
+		if err != nil {
+			return err
+		}
 	case "msd":
 		return errors.New("gdb is not supported for drag-and-drop programmable devices")
 	default:
@@ -908,6 +946,13 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 		}()
 	}
 
+	if wasmtimeStderr != nil {
+		port, err = wasmtimeDebugAddress(wasmtimeStderr)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Ignore Ctrl-C, it must be passed on to GDB.
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt)
@@ -929,6 +974,11 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 			params = append(params, "-ex", cmd)
 		}
 	case "lldb":
+		if gdbInterface == "wasmtime" {
+			// LLDB gets the module from wasmtime, a local copy would duplicate every symbol.
+			params = []string{"-o", "process connect --plugin wasm connect://" + port}
+			break
+		}
 		params = append(params, "--arch", config.Triple())
 		if port != "" {
 			if strings.HasPrefix(port, ":") {
@@ -956,6 +1006,29 @@ func Debug(debugger, pkgName string, ocdOutput bool, options *compileopts.Option
 		return &commandError{"failed to run " + cmdName + " with", result.Executable, err}
 	}
 	return nil
+}
+
+// wasmtimeDebugAddress waits for wasmtime to print the gdbstub address and
+// then forwards the rest of its stderr.
+func wasmtimeDebugAddress(stderr io.Reader) (string, error) {
+	const marker = "Debugger listening on "
+	scanner := bufio.NewScanner(stderr)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if _, addr, ok := strings.Cut(line, marker); ok {
+			go func() {
+				for scanner.Scan() {
+					line := scanner.Text()
+					if !strings.HasPrefix(line, "Debugger: ") {
+						fmt.Fprintln(os.Stderr, line)
+					}
+				}
+			}()
+			return strings.TrimSpace(addr), nil
+		}
+		fmt.Fprintln(os.Stderr, line)
+	}
+	return "", errors.New("wasmtime exited before starting the debug server")
 }
 
 // Run compiles and runs the given program. Depending on the target provided in
@@ -1966,21 +2039,22 @@ func main() {
 	flagJSON := flag.Bool("json", false, "print output in JSON format")
 	parallelism := flag.Int("p", runtime.GOMAXPROCS(0), "the number of build jobs that can run in parallel")
 	nodebug := flag.Bool("no-debug", false, "strip debug information")
+	dsym := flag.Bool("g", false, "write a .dSYM bundle with the debug information on macOS")
 	nobounds := flag.Bool("nobounds", false, "do not emit bounds checks")
 	memProfileStacks := flag.Bool("memprofile-stacks", false, "record heap profile stacks on wasm (slower)")
 	ocdCommandsString := flag.String("ocd-commands", "", "OpenOCD commands, overriding target spec (can specify multiple separated by commas)")
 	ocdOutput := flag.Bool("ocd-output", false, "print OCD daemon output during debug")
 	port := flag.String("port", "", "flash port (can specify multiple candidates separated by commas)")
-	timeout := flag.Duration("timeout", 20*time.Second, "the length of time to retry locating the MSD volume to be used for flashing")
+	timeout := flag.Duration("volume-timeout", 20*time.Second, "the length of time to retry locating the MSD volume to be used for flashing")
 	programmer := flag.String("programmer", "", "which hardware programmer to use")
 	ldflags := flag.String("ldflags", "", "Go link tool compatible ldflags")
 	llvmFeatures := flag.String("llvm-features", "", "comma separated LLVM features to enable")
-	cpuprofile := flag.String("cpuprofile", "", "cpuprofile output")
 	monitor := flag.Bool("monitor", false, "enable serial monitor")
 	baudrate := flag.Int("baudrate", 0, "baudrate of serial monitor (default 115200, 9600 for ATmega targets)")
 	gocompatibility := flag.Bool("go-compatibility", true, "enable to check for Go versions compatibility, you can also configure this by setting the TINYGO_GOCOMPATIBILITY environment variable")
 
 	// Internal flags, that are only intended for TinyGo development.
+	cpuprofile := flag.String("internal-cpuprofile", "", "write a CPU profile of the tinygo process itself")
 	printIR := flag.Bool("internal-printir", false, "print LLVM IR")
 	dumpSSA := flag.Bool("internal-dumpssa", false, "dump internal Go SSA")
 	verifyIR := flag.Bool("internal-verifyir", false, "run extra verification steps on LLVM IR")
@@ -2027,6 +2101,8 @@ func main() {
 		flag.StringVar(&testConfig.BenchTime, "benchtime", "", "run each benchmark for duration `d`")
 		flag.BoolVar(&testConfig.BenchMem, "benchmem", false, "show memory stats for benchmarks")
 		flag.StringVar(&testConfig.Shuffle, "shuffle", "", "shuffle the order the tests and benchmarks run")
+		flag.StringVar(&testConfig.CPUProfile, "cpuprofile", "", "write a CPU profile to the named file")
+		flag.DurationVar(&testConfig.Timeout, "timeout", 0, "panic the test binary after duration `d`; unset leaves the timeout disabled, unlike go test")
 	}
 
 	// Early command processing, before commands are interpreted by the Go flag
@@ -2116,6 +2192,7 @@ func main() {
 		SkipDWARF:               *skipDwarf,
 		Semaphore:               make(chan struct{}, *parallelism),
 		Debug:                   !*nodebug,
+		DSYM:                    *dsym,
 		Nobounds:                *nobounds,
 		MemProfileStacks:        *memProfileStacks,
 		PrintSizes:              *printSize,
@@ -2222,6 +2299,13 @@ func main() {
 
 		if outpath != "" && len(explicitPkgNames) > 1 {
 			fmt.Println("cannot use -o flag with multiple packages")
+			os.Exit(1)
+		}
+
+		if testConfig.CPUProfile != "" && len(explicitPkgNames) > 1 {
+			// go test refuses this: the packages run concurrently and would
+			// overwrite one profile file.
+			fmt.Println("cannot use -cpuprofile flag with multiple packages")
 			os.Exit(1)
 		}
 

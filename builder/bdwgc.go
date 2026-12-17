@@ -58,6 +58,10 @@ var BoehmGC = Library{
 			"-I" + libdir + "/include",
 			"-I" + libdir, // for gc_boehm_allchblk.c
 		}
+		if !strings.HasPrefix(target, "wasm") {
+			// Start at 1 MB like the block GC heap in runtime_unix.go.
+			flags = append(flags, "-DGC_INITIAL_HEAP_SIZE=1048576")
+		}
 		return flags
 	},
 	configFlags: func(config *compileopts.Config) []string {

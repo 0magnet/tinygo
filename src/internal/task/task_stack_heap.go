@@ -7,7 +7,7 @@ import (
 	"unsafe"
 )
 
-const hasReleasableStack = false
+const hasReleasableStack = true
 
 // stackInfo is empty: the stack is a heap object found through canaryPtr.
 type stackInfo struct{}

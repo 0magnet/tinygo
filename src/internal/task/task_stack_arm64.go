@@ -52,20 +52,3 @@ func (s *state) archInit(r *calleeSavedRegs, fn uintptr, args unsafe.Pointer) {
 	// Pass the pointer to the arguments struct in x20.
 	r.x20 = uintptr(args)
 }
-
-func (s *state) resume() {
-	swapTask(s.sp, systemStackSlot())
-}
-
-func (s *state) pause() {
-	slot := systemStackSlot()
-	newStack := *slot
-	*slot = 0
-	swapTask(newStack, &s.sp)
-}
-
-// SystemStack returns the system stack pointer when called from a task stack.
-// When called from the system stack, it returns 0.
-func SystemStack() uintptr {
-	return *systemStackSlot()
-}

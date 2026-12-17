@@ -80,7 +80,7 @@ func ticksToNanoseconds(tick timeUnit) int64 {
 }
 
 func nanosecondsToTicks(ns int64) timeUnit {
-	return timeUnit(12 * ns / 625)
+	return scaleNanoseconds(ns, 12, 625)
 }
 
 func ticks() timeUnit {
@@ -311,10 +311,4 @@ func svcGetInfo(output *uint64, id0 uint32, handle uint32, id1 uint64) uint64
 func hardwareRand() (n uint64, ok bool) {
 	// TODO: see whether there is a RNG and use it.
 	return 0, false
-}
-
-func libc_errno_location() *int32 {
-	// CGo is unavailable, so this function should be unreachable.
-	runtimeFatal("runtime: no cgo errno")
-	return nil
 }

@@ -50,6 +50,7 @@ func (t *Task) Resume() {
 		// The task has switched off its stack for good.
 		releaseStack(t)
 	}
+	t.releaseRoots()
 }
 
 //go:linkname lockScheduler runtime.lockScheduler

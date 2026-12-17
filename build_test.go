@@ -273,9 +273,11 @@ func TestBuild(t *testing.T) {
 		"channel.go",
 		"chanrecover.go",
 		"clearloop.go",
+		"compareorder.go",
 		"coreassign.go",
 		"coreswake.go",
 		"embed/",
+		"emptystring.go",
 		"finalizer.go",
 		"finalizerbits.go",
 		"finalizeridle.go",
@@ -295,6 +297,9 @@ func TestBuild(t *testing.T) {
 		"goroutines.go",
 		"init.go",
 		"init_multi.go",
+		"init_addressbytes.go",
+		"init_misaligned.go",
+		"init_pointerstore.go",
 		"interface-blank.go",
 		"interface.go",
 		"makeslice.go",
@@ -304,6 +309,7 @@ func TestBuild(t *testing.T) {
 		"map.go",
 		"map_bigkey.go",
 		"math.go",
+		"mathbits.go",
 		"oldgo/",
 		"print.go",
 		"promoted.go",
@@ -1024,17 +1030,9 @@ func runPlatTests(options compileopts.Options, tests []string, t *testing.T) {
 			// Generic methods need Go 1.27.
 			continue
 		}
-		if options.Target == "cortex-m-qemu" && goMinor >= 27 && name == "json.go" {
-			// Go 1.27 jsonv2 exceeds the LM3S6965's 256KiB flash. json.go
-			// is still covered by larger targets such as riscv-qemu.
-			continue
-		}
-		if options.Target == "cortex-m-qemu" && name == "reflectmethodcall.go" {
-			// text/template exceeds the LM3S6965's 256KiB flash.
-			continue
-		}
 		if options.Target == "cortex-m-qemu" && name == "gcstacks.go" {
-			// Too many goroutines for the LM3S6965's RAM.
+			// stacksize misses the direct recursion in panicDeep. A local bl has
+			// no relocation.
 			continue
 		}
 		if options.Target == "riscv-qemu" && name == "gcstacks.go" && scheduler == "tasks" {

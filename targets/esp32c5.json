@@ -12,7 +12,9 @@
 		"machine.i2c",
 		"machine.i2s",
 		"machine.spi",
-		"machine.watchdog"
+		"machine.watchdog",
+		"machine.deepsleep",
+		"machine.hwrng"
 	],
 	"serial": "usb",
 	"rtlib": "compiler-rt",

@@ -3,9 +3,14 @@ package runtime
 import (
 	"internal/task"
 	"runtime/interrupt"
+	"sync/atomic"
 	"tinygo"
 	"unsafe"
 )
+
+// panicPrinting prevents re-entrant panic or fatal output from recursing
+// through serial drivers.
+var panicPrinting atomic.Bool
 
 // trap is a compiler hint that this function cannot be executed. It is
 // translated into either a trap instruction or a call to abort().
@@ -93,6 +98,14 @@ func panicOrGoexit(message interface{}, panicking panicState) {
 		goexit()
 	}
 	crashing = true
+	printPanic(message)
+}
+
+//go:noinline
+func printPanic(message interface{}) {
+	if !panicPrinting.CompareAndSwap(false, true) {
+		abort()
+	}
 	printstring("panic: ")
 	printitf(message)
 	printnl()
@@ -114,11 +127,16 @@ func runtimePanic(err Error) {
 
 // runtimeFatal terminates for runtime failures that cannot safely be
 // recovered, such as exhausting the heap.
+//
+//go:noinline
 func runtimeFatal(msg string) {
 	if panicStrategy() == tinygo.PanicStrategyTrap {
 		trap()
 	}
 	crashing = true
+	if !panicPrinting.CompareAndSwap(false, true) {
+		abort()
+	}
 	printstring("fatal error: ")
 	printstring(msg)
 	printnl()
@@ -146,6 +164,15 @@ func runtimePanicFrom(pc uintptr, err Error, sig int32, code, fault uintptr) {
 		return
 	}
 	crashing = true
+	printRuntimePanic(pc, err, sig)
+}
+
+//go:noinline
+//go:noheap
+func printRuntimePanic(pc uintptr, err Error, sig int32) {
+	if !panicPrinting.CompareAndSwap(false, true) {
+		abort()
+	}
 	printstring("panic: ")
 	printstring(err.Error())
 	if sig != 0 {

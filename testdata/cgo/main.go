@@ -22,6 +22,7 @@ import "C"
 
 // int headerfunc(int a) { return a + 1; }
 // static int headerfunc_static(int a) { return a - 1; }
+// static int notLess(double a, double b) { return !(a < b); }
 // __attribute__((used)) static int headerUsed = 1;
 import "C"
 
@@ -30,6 +31,9 @@ import (
 	"syscall"
 	"unsafe"
 )
+
+// Package initialization evaluates an fcmp uge in C code.
+var notLess = C.notLess(1, 2)
 
 func main() {
 	if C.cxxConstant() != 42 {
@@ -67,11 +71,12 @@ func main() {
 	// functions in the header C snippet
 	println("headerfunc:", C.headerfunc(5))
 	println("static headerfunc:", C.headerfunc_static(5))
+	println("notLess:", notLess)
 	headerfunc_2()
 
 	// equivalent types
-	var goInt8 int8 = 5
-	var _ C.int8_t = goInt8
+	var cInt8 C.schar = 5
+	var _ C.int8_t = cInt8
 
 	var _ bool = C.someBool
 	var _ C._Bool = C.someBool
@@ -211,6 +216,9 @@ func main() {
 	println("malloc zero: ok")
 	println("calloc overflow:", C.callocOverflowReturnsNull() != 0)
 
+	a, b := returnedPointer(111), returnedPointer(222)
+	println("returned pointer:", *a, *b, a == b)
+
 	// Check that errno is returned from the second return value, and that it
 	// matches the errno value that was just set.
 	_, errno := C.set_errno(C.EINVAL)
@@ -252,6 +260,13 @@ func printUnion(union C.joined_t) C.joined_t {
 //export mul
 func mul(a, b C.int) C.int {
 	return a * b
+}
+
+//go:noinline
+func returnedPointer(v C.int) *C.int {
+	p := new(C.int)
+	*p = v
+	return C.returnArgument(p)
 }
 
 func printBitfield(bitfield *C.bitfield_t) {

@@ -268,7 +268,12 @@ func handleUSBReset() {
 	state := lockUSBRegs()
 	for ep := uint32(0); ep < otgNumEndpoints; ep++ {
 		otgOutEP(ep).CTL.SetBits(esp.USB_OUT_EP_DOEPCTL_SNAK)
-		otgInEP(ep).CTL.SetBits(esp.USB_IN_EP_DIEPCTL_SNAK)
+		in := otgInEP(ep)
+		if in.CTL.HasBits(esp.USB_IN_EP_DIEPCTL_EPENA) {
+			in.CTL.SetBits(esp.USB_IN_EP_DIEPCTL_SNAK | esp.USB_IN_EP_DIEPCTL_EPDIS)
+		} else {
+			in.CTL.SetBits(esp.USB_IN_EP_DIEPCTL_SNAK)
+		}
 		usbRxReady[ep] = false
 	}
 	unlockUSBRegs(state)
@@ -311,7 +316,7 @@ func handleRxFIFO() {
 
 func readUSBFIFO(ep, bcnt uint32) {
 	words := (bcnt + 3) / 4
-	if ep >= NumberOfUSBEndpoints || bcnt > uint32(len(udd_ep_out_cache_buffer[0])) {
+	if ep >= NumberOfUSBEndpoints || udd_ep_out_cache_buffer[ep] == nil || bcnt > uint32(len(udd_ep_out_cache_buffer[0])) {
 		for i := uint32(0); i < words; i++ {
 			otgFIFO(0).Get()
 		}

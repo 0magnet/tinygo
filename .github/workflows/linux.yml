@@ -84,10 +84,10 @@ jobs:
       - name: Cache Go
         uses: actions/cache@v5
         with:
-          key: go-cache-linux-alpine-v2-${{ hashFiles('go.mod') }}
+          key: go-cache-linux-alpine-v3-${{ hashFiles('go.mod') }}
           path: |
             ~/.cache/go-build
-            ~/go/pkg/mod
+            /go/pkg/mod
       - name: Restore LLVM source cache
         uses: actions/cache/restore@v5
         id: cache-llvm-source
@@ -272,6 +272,7 @@ jobs:
         run: |
           echo "Show cpuinfo; sometimes useful when troubleshooting"
           cat /proc/cpuinfo
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           sudo apt-get install --no-install-recommends \
               libgcrypt20 \
@@ -429,6 +430,7 @@ jobs:
         uses: actions/checkout@v6
       - name: Update apt package lists
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
       - name: Resolve apt package versions
         run: |
@@ -522,6 +524,7 @@ jobs:
         run: ./.github/workflows/tinygo-extract-version.sh | tee -a "$GITHUB_OUTPUT"
       - name: Install apt dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           if [ -n "${{ matrix.toolchain }}" ]; then
             sudo apt-get install --no-install-recommends \

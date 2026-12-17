@@ -220,6 +220,38 @@ func TestForkExecProcDirNotExist(t *testing.T) {
 	}
 }
 
+func TestForkExecSetpgid(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sys  *syscall.SysProcAttr
+		own  bool
+	}{
+		{"none", nil, false},
+		{"empty", &syscall.SysProcAttr{}, false},
+		{"setpgid", &syscall.SysProcAttr{Setpgid: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc, err := StartProcess("/bin/sleep", []string{"sleep", "60"}, &ProcAttr{Sys: tc.sys})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pgid, err := syscall.Getpgid(proc.Pid)
+			proc.Kill()
+			proc.Wait()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := syscall.Getpgrp()
+			if tc.own {
+				want = proc.Pid
+			}
+			if pgid != want {
+				t.Errorf("child process group is %d, want %d", pgid, want)
+			}
+		})
+	}
+}
+
 // startWithFiles runs script with files and returns what it writes to each pipe.
 func startWithFiles(t *testing.T, script string, files []*File, writers []*File, readers []*File) []string {
 	t.Helper()

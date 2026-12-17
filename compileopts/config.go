@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/shlex"
 	"github.com/tinygo-org/tinygo/goenv"
@@ -33,7 +34,7 @@ const MaxTypePointerDepth = 5
 // library path in advance in several places).
 var libVersions = map[string]int{
 	"musl":             3,
-	"bdwgc":            14,
+	"bdwgc":            15,
 	"picolibc":         2,
 	"wasmbuiltins":     1,
 	"compiler-rt":      1,
@@ -260,6 +261,12 @@ func (c *Config) OptLevel() (level string, speedLevel, sizeLevel int) {
 		// part of Options.Verify(). It is here as a sanity check.
 		panic("unknown optimization level: -opt=" + c.Opt())
 	}
+}
+
+// Optimized returns whether LLVM optimizations run for this build.
+func (c *Config) Optimized() bool {
+	_, speedLevel, sizeLevel := c.OptLevel()
+	return speedLevel > 0 || sizeLevel > 0
 }
 
 // PanicStrategy returns the panic strategy selected for this target. Valid
@@ -883,4 +890,6 @@ type TestConfig struct {
 	BenchTime         string
 	BenchMem          bool
 	Shuffle           string
+	CPUProfile        string
+	Timeout           time.Duration
 }

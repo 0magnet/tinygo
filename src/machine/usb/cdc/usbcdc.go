@@ -45,6 +45,14 @@ type USBCDC struct {
 	// (Documentation/networking/napi.rst).
 	txActive atomic.Uint32
 
+	// rxHeld is an OUT packet that did not fit in rx. The endpoint is not
+	// re-armed until it fits, so the host is NAKed instead of losing data.
+	rxHeld [usb.EndpointPacketSize]byte
+	// rxHeldState is 0, or a hold generation in the upper bits and the held length
+	// plus one in the low byte. The generation stops a stale reader matching a newer hold.
+	rxHeldState atomic.Uint32
+	rxHeldGen   uint32
+
 	rbuf [1]byte
 	wbuf [1]byte
 }
@@ -65,25 +73,24 @@ func (usbcdc *USBCDC) Read(data []byte) (n int, err error) {
 	n += copy(data, data1)
 	n += copy(data[n:], data2)
 	usbcdc.rx.Discard(uint32(n))
+	usbcdc.releaseRx()
 	return n, nil
 }
 
 // ReadByte reads a single byte from the RX buffer.
 // If there is no data in the buffer, returns an error.
 func (usbcdc *USBCDC) ReadByte() (byte, error) {
-	// check if RX buffer is empty
-	b, _ := usbcdc.rx.Peek()
-	if len(b) > 0 {
-		c := b[0]
-		usbcdc.rx.Discard(1)
-		return c, nil
+	c, ok := usbcdc.rx.getByte()
+	if !ok {
+		return 0, ErrBufferEmpty
 	}
-	return 0, ErrBufferEmpty
+	usbcdc.releaseRx()
+	return c, nil
 }
 
 // Buffered returns the number of bytes currently stored in the RX buffer.
 func (usbcdc *USBCDC) Buffered() int {
-	return int(usbcdc.rx.Used())
+	return int(usbcdc.rx.readable())
 }
 
 // Receive handles adding data to the UART's data buffer.
@@ -105,8 +112,15 @@ func (usbcdc *USBCDC) Flush() {
 	}
 }
 
-// Write data to the USBCDC.
+// Write data to the USBCDC. Goroutines on any core may call it at once.
 func (usbcdc *USBCDC) Write(data []byte) (n int, err error) {
+	locked := lockTx()
+	n, err = usbcdc.write(data)
+	unlockTx(locked)
+	return n, err
+}
+
+func (usbcdc *USBCDC) write(data []byte) (n int, err error) {
 	n = len(data)
 	if usbLineInfo.lineState <= 0 {
 		return n, nil
@@ -194,8 +208,10 @@ func (usbcdc *USBCDC) sendFromRing() {
 
 // WriteByte writes a byte of data to the USB CDC interface.
 func (usbcdc *USBCDC) WriteByte(c byte) error {
+	locked := lockTx()
 	usbcdc.wbuf[0] = c
-	usbcdc.Write(usbcdc.wbuf[:])
+	usbcdc.write(usbcdc.wbuf[:])
+	unlockTx(locked)
 	return nil
 }
 
@@ -207,9 +223,38 @@ func (usbcdc *USBCDC) RTS() bool {
 	return (usbLineInfo.lineState & usb_CDC_LINESTATE_RTS) > 0
 }
 
-func cdcCallbackRx(b []byte) {
-	free := USB.rx.Free()
-	USB.rx.Put(b[:min(len(b), int(free))])
+func cdcCallbackRx(b []byte) bool {
+	if USB.rx.Put(b) {
+		return true
+	}
+	n := copy(USB.rxHeld[:], b)
+	USB.rxHeldGen++
+	USB.rxHeldState.Store(USB.rxHeldGen<<8 | uint32(n+1))
+	// A reader on another core may have drained rx before rxHeldState was set.
+	return USB.takeHeld()
+}
+
+// takeHeld moves the held packet into rx if it fits. The CAS lets only one of
+// the interrupt and the reader take a given hold.
+func (usbcdc *USBCDC) takeHeld() bool {
+	h := usbcdc.rxHeldState.Load()
+	n := h&0xff - 1
+	if h == 0 || usbcdc.rx.Free() < n {
+		return false
+	}
+	if !usbcdc.rxHeldState.CompareAndSwap(h, 0) {
+		return false
+	}
+	usbcdc.rx.Put(usbcdc.rxHeld[:n])
+	return true
+}
+
+// releaseRx re-arms the endpoint once the held packet is in rx. The endpoint
+// raises no interrupt while it is not armed.
+func (usbcdc *USBCDC) releaseRx() {
+	if usbcdc.takeHeld() {
+		machine.AckUsbOutTransfer(cdcEndpointOut)
+	}
 }
 
 var cdcSetupBuff [cdcLineInfoSize]byte
@@ -273,6 +318,7 @@ func reset() {
 	}
 	USB.inflight.Store(0)
 	USB.needZLP = false
+	USB.rxHeldState.Store(0)
 	if USB.txActive.Load() != 0 {
 		USB.sendFromRing()
 	}
