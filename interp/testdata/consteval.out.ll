@@ -10,12 +10,18 @@ target triple = "x86_64--linux"
 @someArrayPointer = local_unnamed_addr global ptr getelementptr inbounds nuw (i8, ptr @someArray, i64 2)
 
 define void @runtime.initAll() local_unnamed_addr {
-  call fastcc void @testUnalignedPointerTag()
+  call fastcc void @"main.init#interp"()
   ret void
 }
 
 define internal fastcc void @testUnalignedPointerTag() unnamed_addr {
   %val = and i64 ptrtoint (ptr getelementptr inbounds (i8, ptr @someBytes, i32 1) to i64), 3
   store i64 %val, ptr @unalignedPointerTagResult, align 8
+  ret void
+}
+
+define internal fastcc void @"main.init#interp"() unnamed_addr {
+entry:
+  call fastcc void @testUnalignedPointerTag()
   ret void
 }

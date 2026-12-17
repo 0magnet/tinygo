@@ -53,6 +53,16 @@ declare i128 @llvm.fshl.i128(i128, i128, i128) #0
 
 declare i1 @llvm.fshr.i1(i1, i1, i1) #0
 
+declare i64 @llvm.ctlz.i64(i64, i1 immarg) #1
+
+declare i64 @llvm.umin.i64(i64, i64) #0
+
+declare i64 @llvm.umax.i64(i64, i64) #0
+
+declare i64 @llvm.smin.i64(i64, i64) #0
+
+declare i64 @llvm.smax.i64(i64, i64) #0
+
 define internal fastcc void @"main.init#interp"() unnamed_addr {
 entry:
   %input = call i32 @unknown()

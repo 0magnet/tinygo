@@ -7,6 +7,12 @@ target triple = "x86_64--linux"
 
 define void @runtime.initAll() unnamed_addr {
 entry:
+  call fastcc void @"main.init#interp"(ptr undef)
+  ret void
+}
+
+define internal fastcc void @"main.init#interp"(ptr %0) unnamed_addr {
+entry:
   %n = load i16, ptr getelementptr inbounds (i8, ptr @main.s, i32 7), align 2
   store i16 %n, ptr @main.n, align 2
   ret void

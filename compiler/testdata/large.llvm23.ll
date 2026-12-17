@@ -29,13 +29,19 @@ target triple = "wasm32-unknown-wasip1"
 @"reflect/types.type:pointer:slice:basic:uint8" = linkonce_odr constant { i8, i8, i16, ptr } { i8 -43, i8 0, i16 0, ptr @"reflect/types.type:slice:basic:uint8" }, align 4
 @llvm.used = appending global [16 x ptr] [ptr @"(main.largeReceiver).makeLargeValue", ptr @"(main.largeReceiver).readLargeValue", ptr @main.makeLargeValue, ptr @main.makeZeroLargeValue, ptr @main.readLargeValue, ptr @main.deferLargeValue, ptr @main.goLargeValue, ptr @main.makeLargeResults, ptr @main.makeTwoLargeResults, ptr @main.makeMixedLargeResults, ptr @main.chooseLargeValue, ptr @main.makePointerLargeValue, ptr @main.useLargeMap, ptr @main.useLargeChannel, ptr @main.selectLargeChannel, ptr @main.isZeroLargeValue], section "llvm.metadata"
 @tinygo.indirect-abi = appending global [16 x ptr] [ptr @"(main.largeReceiver).makeLargeValue", ptr @"(main.largeReceiver).readLargeValue", ptr @main.makeLargeValue, ptr @main.makeZeroLargeValue, ptr @main.readLargeValue, ptr @main.deferLargeValue, ptr @main.goLargeValue, ptr @main.makeLargeResults, ptr @main.makeTwoLargeResults, ptr @main.makeMixedLargeResults, ptr @main.chooseLargeValue, ptr @main.makePointerLargeValue, ptr @main.useLargeMap, ptr @main.useLargeChannel, ptr @main.selectLargeChannel, ptr @main.isZeroLargeValue]
-@cmpconst = internal unnamed_addr constant [1025 x i8] zeroinitializer, align 1
 
 declare void @runtime.trackPointer(ptr readonly captures(none), ptr, ptr) #0
 
 ; Function Attrs: nounwind
-define hidden void @main.init(ptr %context) unnamed_addr #1 {
+define internal void @"main.init$vars"(ptr %context) unnamed_addr #1 {
 entry:
+  ret void
+}
+
+; Function Attrs: nounwind
+define hidden void @main.init(ptr %0) unnamed_addr #1 {
+entry:
+  call void @"main.init$vars"(ptr undef)
   ret void
 }
 
@@ -673,9 +679,11 @@ entry:
 ; Function Attrs: nounwind
 define hidden i1 @main.isZeroLargeValue(ptr readonly captures(none) dereferenceable_or_null(1025) %value, ptr %context) unnamed_addr #1 {
 entry:
-  %0 = call i1 @runtime.memCompareBytes(ptr dereferenceable(1025) %value, ptr dereferenceable(1025) @cmpconst, i32 1025, ptr undef) #14
+  %0 = call i1 @runtime.memIsZeroBytes(ptr dereferenceable(1025) %value, i32 1025, ptr undef) #14
   ret i1 %0
 }
+
+declare i1 @runtime.memIsZeroBytes(ptr, i32, ptr) #0
 
 ; Function Attrs: nounwind
 define hidden i8 @main.indexZeroLargeValue(i32 %i, ptr %context) unnamed_addr #1 {
