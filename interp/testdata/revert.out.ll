@@ -111,6 +111,11 @@ define internal fastcc void @pause.sleep(ptr %context) unnamed_addr {
   ret void
 }
 
+define internal fastcc void @undo.fail(ptr %context) unnamed_addr {
+  store i8 2, ptr getelementptr inbounds (i8, ptr @undo.arr, i64 1), align 1
+  unreachable
+}
+
 define internal fastcc void @"bar.init#interp"(ptr %0) unnamed_addr {
 entry:
   %val = load i64, ptr @foo.knownAtRuntime, align 8
@@ -155,11 +160,6 @@ define internal fastcc void @"pause.init#interp"(ptr %0) unnamed_addr {
 entry:
   call fastcc void @pause.sleep(ptr undef)
   ret void
-}
-
-define internal fastcc void @undo.fail(ptr %context) unnamed_addr {
-  store i8 2, ptr getelementptr inbounds (i8, ptr @undo.arr, i64 1), align 1
-  unreachable
 }
 
 define internal fastcc void @"undo.init#interp"(ptr %0) unnamed_addr {

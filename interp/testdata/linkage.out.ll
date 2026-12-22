@@ -19,25 +19,55 @@ target triple = "x86_64--linux"
 
 define void @runtime.initAll() unnamed_addr {
 entry:
-  %cfg = load i32, ptr @weak.cfg, align 4
-  store i32 %cfg, ptr @weak.x, align 4
-  store i32 7, ptr @weak.cfg, align 4
-  %y = call i32 @weak.getcfg()
-  store i32 %y, ptr @weak.y, align 4
-  %cfg1 = load i32, ptr @common.cfg, align 4
-  store i32 %cfg1, ptr @common.x, align 4
-  %cfg2 = load i32, ptr @linkonce.cfg, align 4
-  store i32 %cfg2, ptr @linkonce.x, align 4
-  store i32 8, ptr @odr.cfg, align 4
-  %cfg23 = load i32, ptr @odr.cfg, align 4
-  store i32 %cfg23, ptr @odr.z, align 4
-  store i32 10, ptr @ext.cfg, align 4
-  %cfg24 = load i32, ptr @ext.cfg, align 4
-  store i32 %cfg24, ptr @ext.y, align 4
+  call fastcc void @"weak.init#interp"(ptr undef)
+  call fastcc void @"common.init#interp"(ptr undef)
+  call fastcc void @"linkonce.init#interp"(ptr undef)
+  call fastcc void @"odr.init#interp"(ptr undef)
+  call fastcc void @"ext.init#interp"(ptr undef)
   ret void
 }
 
 define weak i32 @weak.getcfg() local_unnamed_addr {
 entry:
   ret i32 1
+}
+
+define internal fastcc void @"weak.init#interp"(ptr %0) unnamed_addr {
+entry:
+  %cfg = load i32, ptr @weak.cfg, align 4
+  store i32 %cfg, ptr @weak.x, align 4
+  store i32 7, ptr @weak.cfg, align 4
+  %y = call i32 @weak.getcfg()
+  store i32 %y, ptr @weak.y, align 4
+  ret void
+}
+
+define internal fastcc void @"common.init#interp"(ptr %0) unnamed_addr {
+entry:
+  %cfg = load i32, ptr @common.cfg, align 4
+  store i32 %cfg, ptr @common.x, align 4
+  ret void
+}
+
+define internal fastcc void @"linkonce.init#interp"(ptr %0) unnamed_addr {
+entry:
+  %cfg = load i32, ptr @linkonce.cfg, align 4
+  store i32 %cfg, ptr @linkonce.x, align 4
+  ret void
+}
+
+define internal fastcc void @"odr.init#interp"(ptr %0) unnamed_addr {
+entry:
+  store i32 8, ptr @odr.cfg, align 4
+  %cfg2 = load i32, ptr @odr.cfg, align 4
+  store i32 %cfg2, ptr @odr.z, align 4
+  ret void
+}
+
+define internal fastcc void @"ext.init#interp"(ptr %0) unnamed_addr {
+entry:
+  store i32 10, ptr @ext.cfg, align 4
+  %cfg2 = load i32, ptr @ext.cfg, align 4
+  store i32 %cfg2, ptr @ext.y, align 4
+  ret void
 }
