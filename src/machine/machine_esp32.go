@@ -562,15 +562,25 @@ func (uart *UART) Configure(config UARTConfig) error {
 			config.TX = 10
 			config.RX = 9
 		case esp.UART2:
-			config.TX = 17
-			config.RX = 16
+			config.TX = UART2_TX_PIN
+			config.RX = UART2_RX_PIN
 		}
+	}
+	// A zero RTS or CTS is GPIO0, so treat them as unset.
+	if config.RTS == 0 {
+		config.RTS = NoPin
+	}
+	if config.CTS == 0 {
+		config.CTS = NoPin
 	}
 	if psramPin(config.TX) || psramPin(config.RX) || psramPin(config.RTS) || psramPin(config.CTS) {
 		return errPinUsedByPSRAM
 	}
 
-	uart.Bus.CLKDIV.Set(peripheralClock / config.BaudRate)
+	uart.SetBaudRate(config.BaudRate)
+	// TX_IDLE_NUM resets to 256 bit times of idle after each transfer. ESP-IDF
+	// sets it to 0 in uart_hal_init (esp_hal_uart/uart_hal.c).
+	uart.Bus.SetIDLE_CONF_TX_IDLE_NUM(0)
 
 	if config.RX != NoPin {
 		config.RX.configure(PinConfig{Mode: PinInputPullup}, uart.txrxSignal)
@@ -602,6 +612,11 @@ func (uart *UART) Configure(config UARTConfig) error {
 	uart.enableReceiver()
 
 	return nil
+}
+
+// SetBaudRate sets the communication speed for the UART.
+func (uart *UART) SetBaudRate(baudRate uint32) {
+	uart.Bus.CLKDIV.Set(peripheralClock / baudRate)
 }
 
 func (uart *UART) configureInterrupt() {
@@ -662,9 +677,12 @@ func (uart *UART) serveInterrupt(interrupt.Interrupt) {
 }
 
 func (uart *UART) enableReceiver() {
-	// Reset the RX FIFO.
-	uart.Bus.SetCONF0_RXFIFO_RST(1)
-	uart.Bus.SetCONF0_RXFIFO_RST(0)
+	// RXFIFO_RST leaves the read and write pointers apart on the ESP32, so empty
+	// the FIFO by reading it, as ESP-IDF does in uart_ll_rxfifo_rst (esp32 uart_ll.h).
+	for uart.Bus.GetSTATUS_RXFIFO_CNT() != 0 ||
+		uart.Bus.GetMEM_RX_STATUS_MEM_RX_RD_ADDR() != uart.Bus.GetMEM_RX_STATUS_MEM_RX_WR_ADDR() {
+		(*volatile.Register8)(unsafe.Add(unsafe.Pointer(uart.Bus), 0x200C0000)).Get()
+	}
 	// Trigger interrupt when 1 byte is available (low latency).
 	uart.Bus.SetCONF1_RXFIFO_FULL_THRHD(1)
 	// Enable the RX timeout so that a single byte still generates an interrupt
@@ -695,7 +713,15 @@ func (uart *UART) writeByte(b byte) error {
 	return nil
 }
 
-func (uart *UART) flush() {}
+// flush waits until the TX FIFO is empty and the transmitter is idle, the test
+// ESP-IDF uses in uart_ll_is_tx_idle (esp32 uart_ll.h).
+func (uart *UART) flush() {
+	for uart.Bus.GetSTATUS_TXFIFO_CNT() != 0 || uart.Bus.GetSTATUS_ST_UTX_OUT() != 0 {
+		if !interrupt.In() {
+			gosched()
+		}
+	}
+}
 
 // Serial Peripheral Interface on the ESP32.
 type SPI struct {

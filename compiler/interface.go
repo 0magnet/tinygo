@@ -634,7 +634,7 @@ func (c *context) getTypeCode(typ types.Type) llvm.Value {
 				llvm.ConstInt(c.i16, structNumMethods, false), // numMethods
 				c.getTypeCode(types.NewPointer(typ)),          // ptrTo
 				pkgPathPtr,
-				llvm.ConstInt(c.i32, uint64(size), false),            // size
+				llvm.ConstInt(c.i32, size, false),                    // size
 				llvm.ConstInt(c.i16, uint64(typ.NumFields()), false), // numFields
 				c.createObjectLayout(llvmStructType, token.NoPos),    // layout
 			}
@@ -740,7 +740,7 @@ func (c *context) getTypeCode(typ types.Type) llvm.Value {
 			global.SetLinkage(llvm.LinkOnceODRLinkage)
 		}
 		global.SetGlobalConstant(true)
-		global.SetAlignment(int(alignment))
+		global.SetAlignment(alignment)
 		if c.Debug {
 			file := c.getDIFile("<Go type>")
 			diglobal := c.dibuilder.CreateGlobalVariableExpression(file, llvm.DIGlobalVariableExpression{
@@ -1542,7 +1542,7 @@ func (b *builder) createTypeAssert(expr *ssa.TypeAssert) llvm.Value {
 	assertedType := b.getLLVMType(expr.AssertedType)
 
 	actualTypeNum := b.CreateExtractValue(itf, 0, "interface.type")
-	commaOk := llvm.Value{}
+	var commaOk llvm.Value
 
 	if intf, ok := expr.AssertedType.Underlying().(*types.Interface); ok {
 		if intf.Empty() {
@@ -1944,7 +1944,7 @@ func (c *context) getInvokeFunction(instr *ssa.CallCommon) llvm.Value {
 			paramTuple = append(paramTuple, v)
 		}
 		paramTuple = append(paramTuple, types.NewVar(token.NoPos, nil, "$typecode", types.Typ[types.UnsafePointer]))
-		llvmFnType := c.getLLVMFunctionType(types.NewSignature(sig.Recv(), types.NewTuple(paramTuple...), sig.Results(), false))
+		llvmFnType := c.getLLVMFunctionType(types.NewSignatureType(sig.Recv(), nil, nil, types.NewTuple(paramTuple...), sig.Results(), false))
 		llvmFn = llvm.AddFunction(c.mod, fnName, llvmFnType)
 		c.addStandardDeclaredAttributes(llvmFn)
 		_, indirect := c.hasIndirectResult(sig)
@@ -2110,6 +2110,11 @@ func (c *context) getInterfaceInvokeWrapper(fn *ssa.Function, llvmFnType llvm.Ty
 		params = append(params, receiverParam)
 	} else {
 		receiverValue := b.emitPointerUnpack(receiverParam, []llvm.Type{receiverType})[0]
+		if b.NeedsStackObjects {
+			// The wrapper may be inlined, ending the interface root at this load.
+			b.stackChainAlloca = b.CreateAlloca(b.i8, "stackalloc")
+			b.trackValue(receiverValue)
+		}
 		params = append(params, b.expandFormalParam(receiverValue)...)
 	}
 	params = append(params, wrapperParams[resultOffset+1:]...)

@@ -74,6 +74,12 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	}
 	exported := exportFunctions(mod, functionsUsedInTransforms)
 
+	// Without the optimizer no //go:nopanic check is proven, so the checks
+	// panic as usual.
+	if speedLevel == 0 {
+		LowerNoPanic(mod)
+	}
+
 	if errs := CheckNoRuntime(mod); len(errs) != 0 {
 		return errs
 	}
@@ -226,6 +232,10 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		}
 	}
 
+	if errs := CheckNoPanic(mod); len(errs) != 0 {
+		return errs
+	}
+
 	if config.Options.PrintBounds != nil {
 		PrintBoundsChecks(mod, config.Options.PrintBounds, func(pos token.Position, kind string) {
 			fmt.Fprintln(os.Stderr, FormatBoundsCheck(pos, kind))
@@ -370,6 +380,9 @@ func blockGlobalAllocPromotion(mod llvm.Module) {
 	ctx := mod.Context()
 	ptrType := llvm.PointerType(ctx.Int8Type(), 0)
 	marker := llvm.AddFunction(mod, "tinygo.gc.alloc.marker", llvm.FunctionType(ctx.VoidType(), []llvm.Type{ptrType}, false))
+	// GlobalOpt rejects any call use, so the marker does not need to capture
+	// the allocation. A capture stops GVN from forwarding stores past calls.
+	marker.AddAttributeAtIndex(1, ctx.CreateEnumAttribute(llvm.AttributeKindID(llvmutil.NoCaptureAttrName()), 0))
 
 	builder := mod.NewBuilder()
 	defer builder.Dispose()

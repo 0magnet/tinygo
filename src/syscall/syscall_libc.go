@@ -237,3 +237,8 @@ func libc_execve(filename *byte, argv **byte, envp **byte) int
 //
 //export truncate
 func libc_truncate(path *byte, length int64) int32
+
+// int ftruncate(int fd, off_t length);
+//
+//export ftruncate
+func libc_ftruncate(fd int32, length int64) int32

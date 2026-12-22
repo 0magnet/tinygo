@@ -36,9 +36,12 @@ type runner struct {
 	timeout           time.Duration
 	maxLoopIterations int
 	callsExecuted     uint64
-	depth             int    // call depth of run, for debug output
-	xorshift32State   uint32 // state for runtime.fastrand
-	xorshift64State   uint64 // state for runtime.fastrand64
+	depth             int      // call depth of run, for debug output
+	blockCounts       []uint32 // block entry counts, one region per active run call
+	phiValues         []value  // scratch space for resolvePHIs
+	phiIndices        []int    // scratch space for resolvePHIs
+	xorshift32State   uint32   // state for runtime.fastrand
+	xorshift64State   uint64   // state for runtime.fastrand64
 }
 
 // localsBufferSize is the initial capacity of the locals passed to run.
@@ -219,7 +222,7 @@ func Run(mod llvm.Module, timeout time.Duration, maxLoopIterations int, debug bo
 		if obj.buffer == nil {
 			continue
 		}
-		if obj.constant {
+		if obj.flags&objectConstant != 0 {
 			continue // constant buffers can't have been modified
 		}
 		initializer, err := obj.buffer.toLLVMValue(obj.llvmGlobal.GlobalValueType(), &mem)
@@ -327,7 +330,7 @@ func RunFunc(fn llvm.Value, timeout time.Duration, maxLoopIterations int, debug 
 		if obj.buffer == nil {
 			continue
 		}
-		if obj.constant {
+		if obj.flags&objectConstant != 0 {
 			continue // constant, so can't have been modified
 		}
 		initializer, err := obj.buffer.toLLVMValue(obj.llvmGlobal.GlobalValueType(), &mem)
@@ -376,9 +379,7 @@ func (r *runner) markExternalLoad(llvmValue llvm.Value) error {
 		return err
 	}
 	for index, obj := range mem.objects {
-		if obj.marked > r.objects[index].marked {
-			r.objects[index].marked = obj.marked
-		}
+		r.objects[index].flags |= obj.flags & (objectExternalLoad | objectExternalStore)
 	}
 	return nil
 }

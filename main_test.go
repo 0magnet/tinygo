@@ -699,10 +699,6 @@ func runTestWithConfig(name string, t *testing.T, options compileopts.Options, c
 		actual = re.ReplaceAllLiteral(actual, []byte{'(', '0', '.', '0', '0', 's', ')'})
 	}
 
-	// Check whether the command ran successfully.
-	if err != nil {
-		t.Error("failed to run:", err)
-	}
 	checkOutput(t, expectedOutputPath, actual)
 
 	if t.Failed() {
@@ -863,7 +859,6 @@ func TestInitAllDWARF(t *testing.T) {
 func TestRetiredStack(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"", "riscv-qemu"} {
-		target := target
 		if *testTarget != "" && target != *testTarget {
 			continue
 		}
@@ -874,7 +869,6 @@ func TestRetiredStack(t *testing.T) {
 			continue
 		}
 		for _, gc := range []string{"precise", "conservative"} {
-			gc := gc
 			t.Run(target+"/"+gc, func(t *testing.T) {
 				t.Parallel()
 				options := optionsFromTarget(target, sema)

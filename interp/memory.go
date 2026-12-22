@@ -43,13 +43,22 @@ type object struct {
 	llvmGlobal     llvm.Value
 	llvmType       llvm.Type // must match llvmGlobal.GlobalValueType() if both are set, may be unset if llvmGlobal is set
 	llvmLayoutType llvm.Type // LLVM type based on runtime.alloc layout parameter, if available
-	globalName     string    // name, if not yet created (not guaranteed to be the final name)
 	buffer         value     // buffer with value as given by interp, nil if external
-	size           uint32    // must match buffer.len(), if available
+	globalName     string    // name, if not yet created (not guaranteed to be the final name)
 	align          int       // alignment of the object (may be 0 if unknown)
-	constant       bool      // true if this is a constant global
-	marked         uint8     // 0 means unmarked, 1 means external read, 2 means external write
+	size           uint32    // must match buffer.len(), if available
+	flags          objectFlags
 }
+
+// objectFlags holds the properties and external marks of an object.
+type objectFlags uint8
+
+const (
+	objectConstant      objectFlags = 1 << iota // constant global
+	objectNoStore                               // the linker may keep a different definition
+	objectExternalLoad                          // runtime code may read the object
+	objectExternalStore                         // runtime code may write the object
+)
 
 // clone() returns a cloned version of this object, for when an object needs to
 // be written to for example.
@@ -75,6 +84,19 @@ type memoryView struct {
 	// function. They are stored here in a list so they can be removed if the
 	// execution of the function needs to be rolled back.
 	instructions []llvm.Value
+
+	// undo holds the old contents of ranges that this view wrote in place in
+	// objects of a parent view. revert restores them in reverse order.
+	undo []undoEntry
+}
+
+// undoEntry is the old contents of a range of an object that a parent view
+// owns.
+type undoEntry struct {
+	owner  *memoryView
+	index  uint32
+	offset uint32
+	old    rawValue
 }
 
 // extend integrates the changes done by the sub-memoryView into this memory
@@ -82,17 +104,37 @@ type memoryView struct {
 // the parent, in which case all changed objects should be included in this
 // memory view.
 func (mv *memoryView) extend(sub *memoryView) {
-	if mv.objects == nil && len(sub.objects) != 0 {
-		mv.objects = make(map[uint32]object)
+	if len(sub.objects) > len(mv.objects) {
+		// Keep the larger map. Objects in sub are newer than those in mv.
+		for index, obj := range mv.objects {
+			if _, ok := sub.objects[index]; !ok {
+				sub.objects[index] = obj
+			}
+		}
+		mv.objects = sub.objects
+	} else {
+		maps.Copy(mv.objects, sub.objects)
 	}
-	maps.Copy(mv.objects, sub.objects)
 	mv.instructions = append(mv.instructions, sub.instructions...)
 	mv.attributes = mv.attributes.Merge(sub.attributes)
+	for _, e := range sub.undo {
+		// revert drops the objects of sub and mv, so only parent entries matter.
+		if e.owner != sub && e.owner != mv {
+			mv.undo = append(mv.undo, e)
+		}
+	}
 }
 
 // revert undoes changes done in this memory view: it removes all instructions
 // created in this memoryView. Do not reuse this memoryView.
 func (mv *memoryView) revert() {
+	for _, e := range slices.Backward(mv.undo) {
+		obj := e.owner.objects[e.index]
+		buf := obj.buffer.asRawValue(mv.r)
+		buf.write(mv.r, e.offset, e.old)
+		obj.buffer = buf
+		e.owner.objects[e.index] = obj
+	}
 	// Erase instructions in reverse order.
 	for _, llvmInst := range slices.Backward(mv.instructions) {
 
@@ -111,7 +153,7 @@ func (mv *memoryView) revert() {
 // that would mean the external read (done at runtime) reads from a state that
 // would not exist had the whole initialization been done at runtime.
 func (mv *memoryView) markExternalLoad(llvmValue llvm.Value) error {
-	return mv.markExternal(llvmValue, 1)
+	return mv.markExternal(llvmValue, objectExternalLoad)
 }
 
 // markExternalStore marks the given LLVM value as having an external write.
@@ -119,12 +161,12 @@ func (mv *memoryView) markExternalLoad(llvmValue llvm.Value) error {
 // that would happen in a different order than if all initialization were
 // happening at runtime.
 func (mv *memoryView) markExternalStore(llvmValue llvm.Value) error {
-	return mv.markExternal(llvmValue, 2)
+	return mv.markExternal(llvmValue, objectExternalLoad|objectExternalStore)
 }
 
 // markExternal is a helper for markExternalLoad and markExternalStore, and
 // should not be called directly.
-func (mv *memoryView) markExternal(llvmValue llvm.Value, mark uint8) error {
+func (mv *memoryView) markExternal(llvmValue llvm.Value, mark objectFlags) error {
 	if llvmValue.IsUndef() || llvmValue.IsNull() {
 		// Null and undef definitely don't contain (valid) pointers.
 		return nil
@@ -137,17 +179,16 @@ func (mv *memoryView) markExternal(llvmValue llvm.Value, mark uint8) error {
 	if !llvmValue.IsAGlobalValue().IsNil() {
 		objectIndex := mv.r.getValue(llvmValue).(pointerValue).index()
 		obj := mv.get(objectIndex)
-		if obj.marked < mark {
+		if obj.flags&mark != mark {
 			obj = obj.clone()
-			obj.marked = mark
+			obj.flags |= mark
 			if mv.objects == nil {
 				mv.objects = make(map[uint32]object)
 			}
 			mv.objects[objectIndex] = obj
 			if !llvmValue.IsAGlobalVariable().IsNil() {
-				// Using mark '2' (which means read/write access) because
-				// even from an object that is only read from, the resulting
-				// loaded pointer can be written to.
+				// Mark read and write access, because a pointer loaded from
+				// an object that is only read can be written through.
 				if obj.buffer != nil {
 					// The LLVM initializer is only updated after interp has
 					// finished, so walk the current value of the object.
@@ -156,7 +197,7 @@ func (mv *memoryView) markExternal(llvmValue llvm.Value, mark uint8) error {
 						return err
 					}
 				} else if initializer := llvmValue.Initializer(); !initializer.IsNil() {
-					err := mv.markExternal(initializer, 2)
+					err := mv.markExternal(initializer, objectExternalLoad|objectExternalStore)
 					if err != nil {
 						return err
 					}
@@ -183,9 +224,9 @@ func (mv *memoryView) markExternal(llvmValue llvm.Value, mark uint8) error {
 						}
 						numOperands := inst.OperandsCount()
 						for i := range numOperands {
-							// Using mark '2' (which means read/write access)
-							// because this might be a store instruction.
-							err := mv.markExternal(inst.Operand(i), 2)
+							// Mark read and write access, because this might
+							// be a store instruction.
+							err := mv.markExternal(inst.Operand(i), objectExternalLoad|objectExternalStore)
 							if err != nil {
 								return err
 							}
@@ -233,6 +274,10 @@ func (mv *memoryView) markExternal(llvmValue llvm.Value, mark uint8) error {
 				}
 			}
 		case llvm.ArrayTypeKind:
+			if llvmValue.IsAConstantDataSequential() {
+				// Constant data arrays hold only integers or floats.
+				return nil
+			}
 			numElements := llvmType.ArrayLength()
 			for i := range numElements {
 				element := llvmValue.AggregateElement(i)
@@ -265,14 +310,14 @@ func (mv *memoryView) markExternalPointers(v value) error {
 func (mv *memoryView) markExternalObject(index uint32) error {
 	obj := mv.get(index)
 	if !obj.llvmGlobal.IsNil() {
-		return mv.markExternal(obj.llvmGlobal, 2)
+		return mv.markExternal(obj.llvmGlobal, objectExternalLoad|objectExternalStore)
 	}
-	if obj.marked >= 2 {
+	if obj.flags&objectExternalStore != 0 {
 		return nil
 	}
 	// This is a heap object that does not have an LLVM global yet.
 	obj = obj.clone()
-	obj.marked = 2
+	obj.flags |= objectExternalLoad | objectExternalStore
 	if mv.objects == nil {
 		mv.objects = make(map[uint32]object)
 	}
@@ -283,12 +328,12 @@ func (mv *memoryView) markExternalObject(index uint32) error {
 	return mv.markExternalPointers(obj.buffer)
 }
 
-// hasExternalLoadOrStore returns true if this object has an external load or
-// store. If this has happened, it is not possible for the interpreter to load
-// from the object or store to it without affecting the behavior of the program.
-func (mv *memoryView) hasExternalLoadOrStore(v pointerValue) bool {
+// noStoreAllowed returns true if the interpreter cannot store to this object.
+// This is the case after an external load or store, or if the linker may keep
+// a definition of the object without the store.
+func (mv *memoryView) noStoreAllowed(v pointerValue) bool {
 	obj := mv.get(v.index())
-	return obj.marked >= 1
+	return obj.flags&(objectExternalLoad|objectExternalStore|objectNoStore) != 0
 }
 
 // hasExternalStore returns true if this object has an external store. If this
@@ -297,7 +342,7 @@ func (mv *memoryView) hasExternalLoadOrStore(v pointerValue) bool {
 // possible for the interpreter to read from the object.
 func (mv *memoryView) hasExternalStore(v pointerValue) bool {
 	obj := mv.get(v.index())
-	return obj.marked >= 2 && !obj.constant
+	return obj.flags&(objectExternalStore|objectConstant) == objectExternalStore
 }
 
 // get returns an object that can only be read from, as it may return an object
@@ -310,21 +355,6 @@ func (mv *memoryView) get(index uint32) object {
 		return mv.parent.get(index)
 	}
 	return mv.r.objects[index]
-}
-
-// getWritable returns an object that can be written to.
-func (mv *memoryView) getWritable(index uint32) object {
-	if obj, ok := mv.objects[index]; ok {
-		// Object is already in the current memory view, so can be modified.
-		return obj
-	}
-	// Object is not currently in this view. Get it, and clone it for use.
-	obj := mv.get(index).clone()
-	if mv.objects == nil {
-		mv.objects = make(map[uint32]object)
-	}
-	mv.objects[index] = obj
-	return obj
 }
 
 // Replace the object (indicated with index) with the given object. This put is
@@ -340,7 +370,7 @@ func (mv *memoryView) put(index uint32, obj object) {
 	if checks && mv.get(index).buffer.len(mv.r) != obj.buffer.len(mv.r) {
 		panic("put() with a differently-sized object")
 	}
-	if checks && obj.constant {
+	if checks && obj.flags&objectConstant != 0 {
 		panic("interp: store to a constant")
 	}
 	mv.objects[index] = obj
@@ -383,14 +413,56 @@ func (mv *memoryView) load(p pointerValue, size uint32) value {
 }
 
 // owned reports whether this view or a parent view holds the object, so that a
-// store in that view may change its buffer in place.
+// store may change its buffer in place.
 func (mv *memoryView) owned(index uint32) bool {
+	return mv.owner(index) != nil
+}
+
+// owner returns the nearest view that holds the object, or nil if no view
+// holds it.
+func (mv *memoryView) owner(index uint32) *memoryView {
 	for v := mv; v != nil; v = v.parent {
 		if _, ok := v.objects[index]; ok {
-			return true
+			return v
 		}
 	}
-	return false
+	return nil
+}
+
+// writeRaw writes src at offset into the object. It changes an object that a
+// view already holds in place, and records the old range if a parent view
+// holds it. It returns false and changes nothing if the write splits a pointer.
+func (mv *memoryView) writeRaw(index, offset uint32, src rawValue) bool {
+	owner := mv.owner(index)
+	if owner == nil {
+		obj := mv.get(index).clone()
+		buf := obj.buffer.asRawValue(mv.r)
+		if !buf.write(mv.r, offset, src) {
+			return false
+		}
+		obj.buffer = buf
+		mv.put(index, obj)
+		return true
+	}
+	obj := owner.objects[index]
+	buf := obj.buffer.asRawValue(mv.r)
+	if owner != mv {
+		old, ok := buf.slice(mv.r, offset, offset+uint32(len(src.buf)))
+		if !ok {
+			return false
+		}
+		old.buf = slices.Clone(old.buf)
+		mv.undo = append(mv.undo, undoEntry{owner, index, offset, old})
+	}
+	if !buf.write(mv.r, offset, src) {
+		if owner != mv {
+			mv.undo = mv.undo[:len(mv.undo)-1]
+		}
+		return false
+	}
+	obj.buffer = buf
+	owner.put(index, obj)
+	return true
 }
 
 // Store to the value behind the given pointer. This overwrites the value in the
@@ -398,18 +470,11 @@ func (mv *memoryView) owned(index uint32) bool {
 // reverted. Returns true on success, false if the object to store to is
 // external.
 func (mv *memoryView) store(v value, p pointerValue) bool {
-	if checks && mv.hasExternalLoadOrStore(p) {
-		panic("interp: store to object with external load/store")
+	if checks && mv.noStoreAllowed(p) {
+		panic("interp: store to object that does not allow stores")
 	}
 	index := p.index()
-	var obj object
-	writable := false
-	if mv.objects != nil {
-		obj, writable = mv.objects[index]
-	}
-	if !writable {
-		obj = mv.get(index)
-	}
+	obj := mv.get(index)
 	if obj.buffer == nil {
 		// External global, return false (for a failure).
 		return false
@@ -420,19 +485,12 @@ func (mv *memoryView) store(v value, p pointerValue) bool {
 	}
 	if p.offset() == 0 && valueLen == obj.buffer.len(mv.r) {
 		obj.buffer = v.clone()
-	} else {
-		if !writable {
-			obj = obj.clone()
-		}
-		buffer := obj.buffer.asRawValue(mv.r)
-		if !buffer.write(mv.r, p.offset(), v.asRawValue(mv.r)) {
-			// The store writes some but not all bytes of a pointer.
-			return false
-		}
-		obj.buffer = buffer
+		mv.put(index, obj)
+		return true
 	}
-	mv.put(index, obj)
-	return true // success
+	// A false result means the store writes some but not all bytes of a
+	// pointer.
+	return mv.writeRaw(index, p.offset(), v.asRawValue(mv.r))
 }
 
 // value is some sort of value, comparable to a LLVM constant. It can be
@@ -520,12 +578,12 @@ func (v literalValue) asRawValue(r *runner) rawValue {
 		r.byteOrder.PutUint64(buf, value)
 	case uint32:
 		buf = make([]byte, 4)
-		r.byteOrder.PutUint32(buf, uint32(value))
+		r.byteOrder.PutUint32(buf, value)
 	case uint16:
 		buf = make([]byte, 2)
-		r.byteOrder.PutUint16(buf, uint16(value))
+		r.byteOrder.PutUint16(buf, value)
 	case uint8:
-		buf = []byte{uint8(value)}
+		buf = []byte{value}
 	default:
 		panic("unknown value type")
 	}
@@ -826,18 +884,12 @@ func (v *rawValue) write(r *runner, offset uint32, src rawValue) bool {
 		return false
 	}
 	lo, hi := v.search(offset), v.search(end)
-	pointers := v.pointers
-	if lo < len(v.pointers) {
-		// v has pointers at or after offset, so the result needs a new slice.
-		pointers = make([]rawPointer, lo, len(v.pointers)-(hi-lo)+len(src.pointers))
-		copy(pointers, v.pointers[:lo])
+	added := make([]rawPointer, len(src.pointers))
+	for i, p := range src.pointers {
+		added[i] = rawPointer{p.offset + offset, p.value}
 	}
-	for _, p := range src.pointers {
-		pointers = append(pointers, rawPointer{p.offset + offset, p.value})
-	}
-	pointers = append(pointers, v.pointers[hi:]...)
 	copy(v.buf[offset:end], src.buf)
-	v.pointers = pointers
+	v.pointers = slices.Replace(v.pointers, lo, hi, added...)
 	return true
 }
 
@@ -1021,11 +1073,11 @@ func (v rawValue) toLLVMValue(llvmType llvm.Type, mem *memoryView) (llvm.Value, 
 				// run.
 				return llvm.Value{}, errInvalidPtrToIntSize
 			}
-			v, err := ptr.toLLVMValue(llvm.Type{}, mem)
+			ptrValue, err := ptr.toLLVMValue(llvm.Type{}, mem)
 			if err != nil {
 				return llvm.Value{}, err
 			}
-			return llvm.ConstPtrToInt(v, llvmType), nil
+			return llvm.ConstPtrToInt(ptrValue, llvmType), nil
 		}
 		width := llvmType.IntTypeWidth()
 		if width == 128 {
@@ -1068,6 +1120,15 @@ func (v rawValue) toLLVMValue(llvmType llvm.Type, mem *memoryView) (llvm.Value, 
 	case llvm.ArrayTypeKind:
 		numElements := llvmType.ArrayLength()
 		childType := llvmType.ElementType()
+		if size := dataElementSize(childType); size != 0 &&
+			int(mem.r.targetData.TypeAllocSize(childType)) == size && !v.hasPointer() {
+			data := make([]byte, numElements*size)
+			swap := mem.r.swapData(size)
+			for i := range data {
+				data[i] = v.buf[dataIndex(i, size, swap)]
+			}
+			return llvm.ConstDataArray(childType, data), nil
+		}
 		childTypeSize := mem.r.targetData.TypeAllocSize(childType)
 		fields := make([]llvm.Value, numElements)
 		for i := range fields {
@@ -1336,8 +1397,16 @@ func (v *rawValue) set(llvmValue llvm.Value, r *runner) bool {
 				}
 			}
 		case llvm.ArrayTypeKind:
-			numElements := llvmType.ArrayLength()
 			childType := llvmType.ElementType()
+			if size := dataElementSize(childType); size != 0 &&
+				int(r.targetData.TypeAllocSize(childType)) == size && llvmValue.IsAConstantDataSequential() {
+				swap := r.swapData(size)
+				for i, b := range llvmValue.RawDataValues() {
+					v.buf[dataIndex(i, size, swap)] = b
+				}
+				break
+			}
+			numElements := llvmType.ArrayLength()
 			childTypeSize := r.targetData.TypeAllocSize(childType)
 			for i := range numElements {
 				if !v.setAt(uint32(i)*uint32(childTypeSize), llvmValue.AggregateElement(i), r) {
@@ -1423,12 +1492,18 @@ func (r *runner) getValue(llvmValue llvm.Value) value {
 			r.objects = append(r.objects, obj)
 			if !llvmValue.IsAGlobalVariable().IsNil() {
 				obj.size = uint32(r.targetData.TypeAllocSize(llvmValue.GlobalValueType()))
-				if initializer := llvmValue.Initializer(); !initializer.IsNil() && !isPSRAMGlobal(llvmValue) {
+				linkage := llvmValue.Linkage()
+				if linkage == llvm.LinkOnceODRLinkage || linkage == llvm.WeakODRLinkage || linkage == llvm.AvailableExternallyLinkage {
+					obj.flags |= objectNoStore
+				}
+				if initializer := llvmValue.Initializer(); !initializer.IsNil() && !isPSRAMGlobal(llvmValue) && !isInterposable(linkage) {
 					// Treat the global as external if its initializer is only known at runtime.
 					buf := r.getValue(initializer)
 					if _, ok := buf.(localValue); !ok {
 						obj.buffer = buf
-						obj.constant = llvmValue.IsGlobalConstant()
+						if llvmValue.IsGlobalConstant() {
+							obj.flags |= objectConstant
+						}
 					}
 				}
 			} else if !llvmValue.IsAFunction().IsNil() {
@@ -1600,4 +1675,52 @@ func reverseBytes(buf []byte) {
 func isPSRAMGlobal(global llvm.Value) bool {
 	section := global.Section()
 	return section == ".psram" || strings.HasPrefix(section, ".psram.")
+}
+
+// isInterposable reports whether the linker may replace this definition with a
+// different one. See https://llvm.org/docs/LangRef.html#linkage-types.
+func isInterposable(linkage llvm.Linkage) bool {
+	switch linkage {
+	case llvm.WeakAnyLinkage, llvm.LinkOnceAnyLinkage, llvm.CommonLinkage, llvm.ExternalWeakLinkage:
+		return true
+	default:
+		return false
+	}
+}
+
+// dataElementSize returns the size of an element of type t in a
+// ConstantDataArray, or 0 if interp doesn't handle such arrays in bulk.
+func dataElementSize(t llvm.Type) int {
+	switch t.TypeKind() {
+	case llvm.IntegerTypeKind:
+		switch width := t.IntTypeWidth(); width {
+		case 8, 16, 32, 64:
+			return width / 8
+		default:
+			return 0
+		}
+	case llvm.FloatTypeKind:
+		return 4
+	case llvm.DoubleTypeKind:
+		return 8
+	default:
+		return 0
+	}
+}
+
+var hostLittleEndian = binary.NativeEndian.Uint16([]byte{1, 0}) == 1
+
+// swapData returns whether elements of this size in LLVM raw data, which is in
+// host byte order, must be swapped to the target byte order.
+func (r *runner) swapData(size int) bool {
+	return size > 1 && (r.byteOrder.Uint16([]byte{1, 0}) == 1) != hostLittleEndian
+}
+
+// dataIndex returns the index of byte i of raw data with elements of the given
+// size, after an optional swap of the bytes in each element.
+func dataIndex(i, size int, swap bool) int {
+	if !swap {
+		return i
+	}
+	return i - i%size + size - 1 - i%size
 }

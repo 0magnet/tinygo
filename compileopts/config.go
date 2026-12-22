@@ -743,7 +743,7 @@ func (c *Config) ValidateOutputExtension(ext string) error {
 		return nil
 	}
 
-	supportedList := ""
+	var supportedList string
 	switch len(supported) {
 	case 1:
 		supportedList = supported[0]
@@ -891,5 +891,6 @@ type TestConfig struct {
 	BenchMem          bool
 	Shuffle           string
 	CPUProfile        string
+	MemProfile        string
 	Timeout           time.Duration
 }

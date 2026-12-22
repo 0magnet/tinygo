@@ -215,6 +215,7 @@ func TestCompiler(t *testing.T) {
 		{"lenrange.go", "arduino", ""},
 		{"lenrange-wasmexport.go", "", ""},
 		{"volatile.go", "", ""},
+		{"arm.go", "cortex-m-qemu", ""},
 	}
 	if goMinor >= 27 {
 		tests = append(tests, testCase{"go1.27.go", "", ""})
@@ -598,6 +599,64 @@ func TestLargeSliceElement32Bit(t *testing.T) {
 	mod.Dispose()
 }
 
+func TestLargeChanElement(t *testing.T) {
+	tests := []struct {
+		name    string
+		options *compileopts.Options
+		limits  map[string]uint64
+	}{
+		{"linux/amd64", &compileopts.Options{GOOS: "linux", GOARCH: "amd64"}, map[string]uint64{
+			"main.makeLargeElementChan": 1 << 48 / (32 << 20),
+			"main.makeEmptyStructChan":  1<<63 - 1,
+		}},
+		{"wasm", &compileopts.Options{Target: "wasm"}, map[string]uint64{
+			"main.makeLargeElementChan": (1<<31 - 1) / (32 << 20),
+			"main.makeEmptyStructChan":  1<<31 - 1,
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mod, errs := testCompilePackage(t, tc.options, "channel-large-element.go")
+			if len(errs) != 0 {
+				for _, err := range errs {
+					t.Error(err)
+				}
+				return
+			}
+			defer mod.Dispose()
+
+			for name, want := range tc.limits {
+				fn := mod.NamedFunction(name)
+				if fn.IsNil() {
+					t.Fatalf("missing function %s", name)
+				}
+				got, ok := chanBufferLimit(fn)
+				if !ok {
+					t.Errorf("%s: no buffer size check:\n%s", name, fn.String())
+				} else if got != want {
+					t.Errorf("%s: buffer size limit is %d, want %d", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+// chanBufferLimit returns the constant operand of the icmp uge instruction
+// of the channel buffer size check in fn.
+func chanBufferLimit(fn llvm.Value) (uint64, bool) {
+	for bb := fn.FirstBasicBlock(); !bb.IsNil(); bb = llvm.NextBasicBlock(bb) {
+		for inst := bb.FirstInstruction(); !inst.IsNil(); inst = llvm.NextInstruction(inst) {
+			if inst.IsAICmpInst().IsNil() || inst.IntPredicate() != llvm.IntUGE {
+				continue
+			}
+			if limit := inst.Operand(1); !limit.IsAConstantInt().IsNil() {
+				return limit.ZExtValue(), true
+			}
+		}
+	}
+	return 0, false
+}
+
 func TestNonBlockingSelectLargeSend(t *testing.T) {
 	options := &compileopts.Options{Target: "wasm"}
 	mod, errs := testCompilePackage(t, options, "channel-nonblocking-large.go")
@@ -632,7 +691,7 @@ func TestAggregateFunctionABI(t *testing.T) {
 			if target != "wasm" {
 				options.Scheduler = "tasks"
 			}
-			mod, errs := testCompilePackageWithConfig(t, options, "aggregate-abi.go", false, true)
+			mod, errs := testCompilePackageWithConfig(t, options, "aggregate-abi.go", "", false, true)
 			if len(errs) != 0 {
 				for _, err := range errs {
 					t.Error(err)
@@ -1015,12 +1074,19 @@ func testCompilePackage(t *testing.T, options *compileopts.Options, file string)
 }
 
 func testCompilePackageWithDebug(t *testing.T, options *compileopts.Options, file string, debug bool) (llvm.Module, []error) {
-	return testCompilePackageWithConfig(t, options, file, debug, false)
+	return testCompilePackageWithConfig(t, options, file, "", debug, false)
 }
 
-// testCompilePackageWithConfig sets MaxStackAlloc if stackAlloc is true, which
-// changes which aggregates are passed by pointer and moves Allocs to the stack.
-func testCompilePackageWithConfig(t *testing.T, options *compileopts.Options, file string, debug, stackAlloc bool) (llvm.Module, []error) {
+// testCompileImportedPackage compiles the package importPath that file imports.
+func testCompileImportedPackage(t *testing.T, options *compileopts.Options, file, importPath string, debug bool) (llvm.Module, []error) {
+	return testCompilePackageWithConfig(t, options, file, importPath, debug, false)
+}
+
+// testCompilePackageWithConfig compiles the package importPath that file
+// imports, or the main package if importPath is empty. It sets MaxStackAlloc if
+// stackAlloc is true, which changes which aggregates are passed by pointer and
+// moves Allocs to the stack.
+func testCompilePackageWithConfig(t *testing.T, options *compileopts.Options, file, importPath string, debug, stackAlloc bool) (llvm.Module, []error) {
 	target, err := compileopts.LoadTarget(options)
 	if err != nil {
 		t.Fatal("failed to load target:", err)
@@ -1043,6 +1109,7 @@ func testCompilePackageWithConfig(t *testing.T, options *compileopts.Options, fi
 		NeedsStackObjects:  config.NeedsStackObjects(),
 		PanicUnwind:        config.PanicUnwind(),
 		Debug:              debug,
+		Optimized:          options.Opt != "" && config.Optimized(),
 	}
 	if stackAlloc {
 		compilerConfig.MaxStackAlloc = config.MaxStackAlloc()
@@ -1068,9 +1135,44 @@ func testCompilePackageWithConfig(t *testing.T, options *compileopts.Options, fi
 	// Compile AST to IR.
 	program := lprogram.LoadSSA()
 	pkg := lprogram.MainPkg()
+	moduleName := file
+	if importPath != "" {
+		pkg = lprogram.Packages[importPath]
+		if pkg == nil {
+			t.Fatalf("%s does not import %s", file, importPath)
+		}
+		moduleName = importPath
+	}
 	ssaPkg := program.Package(pkg.Pkg)
 	ssaPkg.Build()
-	return CompilePackage(file, pkg, ssaPkg, machine, compilerConfig, false)
+	return CompilePackage(moduleName, pkg, ssaPkg, machine, compilerConfig, false)
+}
+
+// The bodies of arm.SEV, arm.WFE and arm.WFI are used by function values.
+func TestARMEventFunctions(t *testing.T) {
+	t.Parallel()
+
+	options := &compileopts.Options{Target: "cortex-m-qemu"}
+	mod, errs := testCompileImportedPackage(t, options, "arm.go", "device/arm", false)
+	defer mod.Dispose()
+	for _, err := range errs {
+		t.Error(err)
+	}
+	if err := llvm.VerifyModule(mod, llvm.ReturnStatusAction); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, insn := range armEventInstructions {
+		fn := mod.NamedFunction(name)
+		if fn.IsNil() || fn.IsDeclaration() {
+			t.Errorf("%s: no function body", name)
+			continue
+		}
+		want := `call void asm sideeffect "` + insn + `", "~{memory}"()`
+		if ir := fn.String(); !strings.Contains(ir, want) {
+			t.Errorf("%s: body does not contain %s:\n%s", name, want, ir)
+		}
+	}
 }
 
 func TestReflectMethodRetentionMarkers(t *testing.T) {
@@ -1249,7 +1351,7 @@ func TestImportFuncValue(t *testing.T) {
 }
 
 func TestAggregateLocalDebugValue(t *testing.T) {
-	mod, errs := testCompilePackageWithDebug(t, &compileopts.Options{Target: "wasm"}, "debug-locals.go", true)
+	mod, errs := testCompilePackageWithDebug(t, &compileopts.Options{Target: "wasm", Opt: "z"}, "debug-locals.go", true)
 	defer mod.Dispose()
 	if len(errs) != 0 {
 		t.Fatal(errs)
@@ -1293,6 +1395,28 @@ func TestAggregateLocalDebugValue(t *testing.T) {
 	ir = mod.NamedFunction("main.singleField").String()
 	if !strings.Contains(ir, "#dbg_value(%main.one %") {
 		t.Errorf("single field struct local has no value:\n%s", ir)
+	}
+}
+
+func TestUnoptimizedDebugSlots(t *testing.T) {
+	mod, errs := testCompilePackageWithDebug(t, &compileopts.Options{Target: "wasm"}, "debug-locals.go", true)
+	defer mod.Dispose()
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if err := llvm.VerifyModule(mod, llvm.ReturnStatusAction); err != nil {
+		t.Fatal(err)
+	}
+	// Codegen at -O0 loses values in reused registers, so locals and
+	// parameters are described by a stack slot.
+	ir := mod.NamedFunction("main.sliceLocal").String()
+	for _, name := range []string{"n", "s"} {
+		if !regexp.MustCompile(`#dbg_value\(ptr %` + name + `\.debug, ![0-9]+, !DIExpression\(DW_OP_deref\)`).MatchString(ir) {
+			t.Errorf("%s has no stack slot:\n%s", name, ir)
+		}
+	}
+	if !strings.Contains(ir, "#dbg_value(i32 %n,") {
+		t.Errorf("parameter n has no register location before its slot is written:\n%s", ir)
 	}
 }
 

@@ -313,6 +313,11 @@ func Chmod(path string, mode uint32) error {
 	return err
 }
 
+func Fchmod(fd int, mode uint32) error {
+	_, err := fsCall("fchmod", fd, mode)
+	return err
+}
+
 func Chown(path string, uid, gid int) error {
 	if err := checkPath(path); err != nil {
 		return err
@@ -332,6 +337,11 @@ func Lchown(path string, uid, gid int) error {
 	return err
 }
 
+func Fchown(fd int, uid, gid int) error {
+	_, err := fsCall("fchown", fd, uint32(uid), uint32(gid))
+	return err
+}
+
 func Rename(from, to string) error {
 	if err := checkPath(from); err != nil {
 		return err
@@ -348,6 +358,11 @@ func Truncate(path string, length int64) error {
 		return err
 	}
 	_, err := fsCall("truncate", path, length)
+	return err
+}
+
+func Ftruncate(fd int, length int64) error {
+	_, err := fsCall("ftruncate", fd, length)
 	return err
 }
 

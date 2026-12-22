@@ -116,6 +116,10 @@ func OptimizeAllocs(mod llvm.Module, printAllocs *regexp.Regexp, maxStackAlloc u
 			// to maxAlign if it isn't.
 			alignment = int(attr.GetEnumValue())
 		}
+		// The heap returns at least word aligned memory, and code such as subtle.xorBytes relies on it.
+		if ptrSize := int(targetData.PointerSize()); size >= uint64(ptrSize) && alignment < ptrSize {
+			alignment = ptrSize
+		}
 
 		// Insert alloca in the entry block. Do it here so that mem2reg can
 		// promote it to a SSA value.
@@ -537,12 +541,12 @@ type escapeResult struct {
 	// after walking insertvalue/ret uses in the callee.
 	returned bool
 
+	// returnedPlain is set when a value that is not raw was returned.
+	returnedPlain bool
+
 	// returnedRaw holds the bytes of the returned value that can hold the
 	// pointer in a part that does not have a pointer type. Empty if none.
 	returnedRaw byteRange
-
-	// returnedPlain is set when a value that is not raw was returned.
-	returnedPlain bool
 }
 
 func (r *escapeResult) merge(other escapeResult) bool {
@@ -711,6 +715,11 @@ func (a *escapeAnalysis) checkUses(value llvm.Value, allowReturn bool, result *e
 		case llvm.ICmp:
 			// Comparing pointers don't let the pointer escape.
 			// This is often a compiler-inserted nil check.
+		case llvm.PtrToInt:
+			if !intOnlyComparedOrPrinted(use, make(map[llvm.Value]bool)) {
+				*result = escapeResult{escapeAt: use}
+				return false
+			}
 		case llvm.Ret:
 			if !allowReturn || use.Operand(0) != value {
 				*result = escapeResult{escapeAt: use}
@@ -730,6 +739,37 @@ func (a *escapeAnalysis) checkUses(value llvm.Value, allowReturn bool, result *e
 	}
 
 	// Checked all uses, and none let the pointer value escape.
+	return true
+}
+
+// intOnlyComparedOrPrinted returns whether the integer only flows through integer
+// operations into icmp or runtime print calls, so it never becomes a pointer again.
+func intOnlyComparedOrPrinted(value llvm.Value, seen map[llvm.Value]bool) bool {
+	if seen[value] {
+		return true
+	}
+	seen[value] = true
+	for use := range llvmutil.Uses(value) {
+		if use.IsAInstruction().IsNil() {
+			return false
+		}
+		switch use.InstructionOpcode() {
+		case llvm.Trunc, llvm.ZExt, llvm.SExt, llvm.And, llvm.Or, llvm.Xor,
+			llvm.Shl, llvm.LShr, llvm.AShr, llvm.Add, llvm.Sub, llvm.Mul,
+			llvm.UDiv, llvm.SDiv, llvm.URem, llvm.SRem:
+			if !intOnlyComparedOrPrinted(use, seen) {
+				return false
+			}
+		case llvm.ICmp:
+		case llvm.Call:
+			fn := use.CalledValue()
+			if fn.IsAFunction().IsNil() || !strings.HasPrefix(fn.Name(), "runtime.print") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
 	return true
 }
 

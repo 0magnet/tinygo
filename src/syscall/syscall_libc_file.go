@@ -138,3 +138,11 @@ func Truncate(path string, length int64) (err error) {
 	}
 	return
 }
+
+func Ftruncate(fd int, length int64) (err error) {
+	fail := int(libc_ftruncate(int32(fd), length))
+	if fail < 0 {
+		err = getErrno()
+	}
+	return
+}

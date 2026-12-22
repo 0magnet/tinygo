@@ -89,6 +89,8 @@ func memzero(ptr unsafe.Pointer, size uintptr)
 // Return the current stack pointer using the llvm.stacksave.p0 intrinsic.
 // It is normally used together with llvm.stackrestore.p0 but also works to get
 // the current stack pointer in a platform-independent way.
+//
+//export llvm.stacksave.p0
 func stacksave() unsafe.Pointer
 
 // Special LLVM intrinsic that returns the SP register on entry to the calling
@@ -137,7 +139,7 @@ func UnlockOSThread() {
 
 // KeepAlive makes sure the value in the interface is alive until at least the
 // point of the call.
-func KeepAlive(x interface{})
+func KeepAlive(x any)
 
 type Cleanup struct {
 	entry *cleanupEntry
