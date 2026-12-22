@@ -155,7 +155,6 @@ define internal fastcc void @"pause.init#interp"(ptr %0) unnamed_addr {
 entry:
   call fastcc void @pause.sleep(ptr undef)
   ret void
-  ret void
 }
 
 define internal fastcc void @undo.fail(ptr %context) unnamed_addr {
@@ -166,4 +165,5 @@ define internal fastcc void @undo.fail(ptr %context) unnamed_addr {
 define internal fastcc void @"undo.init#interp"(ptr %0) unnamed_addr {
 entry:
   call fastcc void @undo.fail(ptr undef)
+  ret void
 }
