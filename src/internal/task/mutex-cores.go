@@ -6,7 +6,8 @@ package task
 // a wakeup here goes through the run queue, and 1 ms handoffs cut throughput.
 const mutexStarveAfter = 10e6 // ns
 
-// The futex holds 0 when unlocked, 1 when locked, and 2 when waiters need a wake.
+// The futex holds 0 when unlocked, 1 when locked, 2 when waiters need a wake,
+// and 3 when handed to a waiter that has not run yet.
 type Mutex struct {
 	futex Futex
 }
@@ -17,11 +18,15 @@ func (m *Mutex) Lock() {
 	}
 	t := Current()
 	if t == nil {
-		// A scheduler running a timer callback has no task to park.
-		for m.futex.Swap(2) != 0 {
+		// A scheduler running a timer callback has no task to park. It takes a
+		// lock that was handed over but not claimed yet, as the new owner
+		// cannot run while every core waits here.
+		for {
+			if old := m.futex.Swap(2); old == 0 || old == 3 {
+				return
+			}
 			m.futex.Wait(2)
 		}
-		return
 	}
 	start := nanotime()
 	woken := false
@@ -51,7 +56,7 @@ func (m *Mutex) Lock() {
 		unlockFutex(mask)
 		SetWaitReason(WaitMutexLock)
 		Pause()
-		if t.mutexWait.start == 0 {
+		if t.mutexWait.start == 0 && m.futex.CompareAndSwap(3, 2) {
 			return
 		}
 		woken = true
@@ -69,9 +74,10 @@ func (m *Mutex) Unlock() {
 	}
 	t := m.futex.waiters.Pop()
 	if t != nil && nanotime()-t.mutexWait.start >= mutexStarveAfter {
-		// Hand the lock over: it stays held, and the value stays 2 so the
-		// new owner wakes the next waiter.
+		// Hand the lock over. The new owner sets the value to 2, so that it
+		// wakes the next waiter.
 		t.mutexWait.start = 0
+		m.futex.Store(3)
 	} else {
 		m.futex.Store(0)
 	}
