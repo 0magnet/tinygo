@@ -110,6 +110,7 @@ type context struct {
 	asyncifyReplays             map[llvm.Type]llvm.Value
 	functionABIs                map[functionABIKey]functionABI
 	astComments                 map[string]astGlobalInfo
+	fileLinknames               map[*ast.File]map[string][]*ast.Comment
 	cgoImportDynamic            map[string]string // //go:cgo_import_dynamic local name -> remote symbol
 	embedGlobals                map[string][]*loader.EmbedFile
 	memCmpByType                typeutil.Map
@@ -141,6 +142,7 @@ func newContext(moduleName string, machine llvm.TargetMachine, config *Config, d
 		asyncifyReplays:  map[llvm.Type]llvm.Value{},
 		functionABIs:     map[functionABIKey]functionABI{},
 		astComments:      map[string]astGlobalInfo{},
+		fileLinknames:    map[*ast.File]map[string][]*ast.Comment{},
 		cgoImportDynamic: map[string]string{},
 		memCmpStructs:    map[string]*memCmpStruct{},
 	}
@@ -1325,6 +1327,9 @@ func (c *context) createPackage(irbuilder llvm.Builder, pkg *ssa.Package) {
 				// that case.
 				continue
 			}
+			if isInitFunc(member) {
+				b.llvmFn.SetLinkage(llvm.InternalLinkage)
+			}
 			b.createFunction()
 		case *ssa.Type:
 			if types.IsInterface(member.Type()) {
@@ -1983,6 +1988,11 @@ func (b *builder) createFunction() {
 	}
 }
 
+// isInitFunc reports whether fn is an init#N function of a package.
+func isInitFunc(fn *ssa.Function) bool {
+	return fn.Parent() == nil && strings.HasPrefix(fn.Name(), "init#")
+}
+
 // initFuncCalls returns the init#N calls of the go/ssa package initializer.
 // They must be the last instructions before its return.
 func (b *builder) initFuncCalls() []*ssa.Call {
@@ -1994,7 +2004,7 @@ func (b *builder) initFuncCalls() []*ssa.Call {
 				continue
 			}
 			callee := call.Call.StaticCallee()
-			if callee != nil && callee.Parent() == nil && callee.Pkg == b.fn.Pkg && strings.HasPrefix(callee.Name(), "init#") {
+			if callee != nil && callee.Pkg == b.fn.Pkg && isInitFunc(callee) {
 				calls = append(calls, call)
 			}
 		}
@@ -3155,11 +3165,11 @@ func (b *builder) createFunctionCall(instr *ssa.CallCommon) (llvm.Value, error) 
 		case name == "device.AsmFull" || name == "device/arm.AsmFull" || name == "device/arm64.AsmFull" || name == "device/avr.AsmFull" || name == "device/riscv.AsmFull":
 			return b.createInlineAsmFull(instr)
 		case strings.HasPrefix(name, "device/arm.SVCall"):
-			return b.emitSVCall(instr.Args, getPos(instr))
+			return b.emitSVCall(instr.Args, getPos(instr), "r", 3)
 		case armEventInstructions[name] != "":
 			return b.emitARMEvent(armEventInstructions[name]), nil
 		case strings.HasPrefix(name, "device/arm64.SVCall"):
-			return b.emitSV64Call(instr.Args, getPos(instr))
+			return b.emitSVCall(instr.Args, getPos(instr), "x", 7)
 		case strings.HasPrefix(name, "(device/riscv.CSR)."):
 			return b.emitCSROperation(instr)
 		case strings.HasPrefix(name, "runtime/volatile.") || strings.HasPrefix(name, "(*runtime/volatile."):

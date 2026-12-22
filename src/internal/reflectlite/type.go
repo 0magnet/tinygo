@@ -4,7 +4,6 @@ import (
 	"internal/gclayout"
 	"internal/itoa"
 	"sync/atomic"
-	"unicode"
 	"unsafe"
 )
 
@@ -2093,7 +2092,8 @@ func ArrayOf(n int, t Type) Type {
 	return loadOrStoreCachedType(lookupKey, &typ.RawType)
 }
 
-func StructOf(fields []StructField) Type {
+// StructOf panics if validName returns false for a field name.
+func StructOf(fields []StructField, validName func(string) bool) Type {
 	if uint(len(fields)) > uint(^uint16(0)) {
 		panic("reflect.StructOf: too many fields")
 	}
@@ -2110,7 +2110,7 @@ func StructOf(fields []StructField) Type {
 		if field.Name == "" {
 			panic("reflect.StructOf: field " + itoa.Itoa(i) + " has no name")
 		}
-		if !isValidFieldName(field.Name) {
+		if !validName(field.Name) {
 			panic("reflect.StructOf: field " + itoa.Itoa(i) + " has invalid name")
 		}
 		if field.Type == nil {
@@ -2295,18 +2295,6 @@ func StructOf(fields []StructField) Type {
 	return loadOrStoreHashCache(&structLookupCache, hash, match, &dynamic.RawType).(*RawType)
 }
 
-func isValidFieldName(name string) bool {
-	for i, r := range name {
-		if i == 0 && !(r == '_' || unicode.IsLetter(r)) {
-			return false
-		}
-		if !(r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			return false
-		}
-	}
-	return name != ""
-}
-
 func appendUvarint(buf []byte, value uintptr) []byte {
 	for value >= 0x80 {
 		buf = append(buf, byte(value)|0x80)
@@ -2468,10 +2456,7 @@ func makeStructGCLayout(fields []rawStructField, size uintptr) (unsafe.Pointer, 
 		return gclayout.NoPtrs.AsPtr(), nil
 	}
 
-	layoutAlign := pointerAlign
-	if layoutAlign < 2 {
-		layoutAlign = 2
-	}
+	layoutAlign := max(pointerAlign, 2)
 	headerSize := unsafe.Sizeof(uintptr(0))
 	storage := make([]byte, layoutAlign-1+headerSize+uintptr(len(bitmap)))
 	base := uintptr(unsafe.Pointer(unsafe.SliceData(storage)))

@@ -328,7 +328,6 @@ func TestBuild(t *testing.T) {
 		"string.go",
 		"stringfrombytes.go",
 		"stringfrombytes_stress.go",
-		"stringfrombytes_threads.go",
 		"structs.go",
 		"sync-contention.go",
 		"testing.go",
@@ -1053,7 +1052,7 @@ func runPlatTests(options compileopts.Options, tests []string, t *testing.T) {
 				// limited amount of memory.
 				continue
 
-			case "aggregatestorage.go", "stringfrombytes_stress.go", "stringfrombytes_threads.go", "sync-contention.go", "goroutine-waves.go":
+			case "aggregatestorage.go", "stringfrombytes_stress.go", "sync-contention.go", "goroutine-waves.go":
 				// Needs more RAM than AVR has.
 				continue
 
