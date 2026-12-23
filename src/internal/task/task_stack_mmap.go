@@ -58,7 +58,7 @@ var mappedCanary uintptr
 func canaryFor(stack unsafe.Pointer) *uintptr { return &mappedCanary }
 
 //export mmap
-func stackMmap(addr unsafe.Pointer, length uintptr, prot, flags, fd int32, offset uintptr) unsafe.Pointer
+func stackMmap(addr unsafe.Pointer, length uintptr, prot, flags, fd int32, offset int64) unsafe.Pointer
 
 //export munmap
 func stackMunmap(addr unsafe.Pointer, length uintptr) int32
@@ -86,7 +86,11 @@ func flushUnmap() {
 	}
 }
 
-func allocStack(s *state, size uintptr) unsafe.Pointer {
+// stackOwnerSize is zero, since the GC finds mapped stacks through stackTasks.
+const stackOwnerSize = 0
+
+func allocStack(t *Task, size uintptr) unsafe.Pointer {
+	s := &t.state
 	LockStacks()
 	flushUnmap()
 	s.stack.size = size
@@ -97,6 +101,7 @@ func allocStack(s *state, size uintptr) unsafe.Pointer {
 			UnlockStacks()
 			clearReusedStack(uintptr(unsafe.Pointer(ps)), size)
 			s.stack.top = uintptr(unsafe.Pointer(ps)) + size
+			s.stackEnd = s.stack.top
 			return unsafe.Pointer(ps)
 		}
 	}
@@ -108,6 +113,7 @@ func allocStack(s *state, size uintptr) unsafe.Pointer {
 	stackMprotect(m, stackGuard, protNone)
 	base := uintptr(m) + stackGuard
 	s.stack.top = base + size
+	s.stackEnd = s.stack.top
 	return unsafe.Pointer(base)
 }
 

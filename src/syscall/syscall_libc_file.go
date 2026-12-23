@@ -29,7 +29,7 @@ func Dup(fd int) (fd2 int, err error) {
 // syscall_libc_wasip1.go.
 
 func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
-	newoffset = libc_lseek(int32(fd), offset, whence)
+	newoffset = libc_lseek(int32(fd), offset, int32(whence))
 	if newoffset < 0 {
 		err = getErrno()
 	}

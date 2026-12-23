@@ -314,6 +314,10 @@ smoketest-renesas: | build/smoke
 	@$(MD5SUM) $(SMOKE_OUT).hex
 	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=arduino-uno-r4-minima examples/device-id
 	@$(MD5SUM) $(SMOKE_OUT).hex
+	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=arduino-uno-r4-minima examples/adc
+	@$(MD5SUM) $(SMOKE_OUT).hex
+	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=arduino-uno-r4-minima examples/temp
+	@$(MD5SUM) $(SMOKE_OUT).hex
 
 smoketest-nxp: SMOKE_OUT = build/smoke/nxp
 smoketest-nxp: | build/smoke
@@ -525,7 +529,7 @@ ifneq ($(STM32), 0)
 	@$(MD5SUM) $(SMOKE_OUT).hex
 	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=stm32l0x1           examples/serial
 	@$(MD5SUM) $(SMOKE_OUT).hex
-	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=stm32u031           examples/empty
+	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=stm32u031           examples/machinetest
 	@$(MD5SUM) $(SMOKE_OUT).hex
 	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=arduino-uno-q       examples/blinky1
 	@$(MD5SUM) $(SMOKE_OUT).hex
@@ -684,7 +688,7 @@ smoketest-avr: | build/smoke
 	@$(MD5SUM) $(SMOKE_OUT).hex
 	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=microview           examples/serial
 	@$(MD5SUM) $(SMOKE_OUT).hex
-	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=attiny1616          examples/empty
+	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=attiny1616          examples/machinetest
 	@$(MD5SUM) $(SMOKE_OUT).hex
 	$(TINYGO) build -size short -o $(SMOKE_OUT).hex -target=digispark           examples/blinky1
 	@$(MD5SUM) $(SMOKE_OUT).hex

@@ -253,7 +253,7 @@ func setStat(st *Stat_t, jsSt js.Value) {
 
 func msToTimespec(ms float64) Timespec {
 	t := int64(ms)
-	return Timespec{Sec: int32(t / 1000), Nsec: (t % 1000) * 1000000}
+	return Timespec{Sec: t / 1000, Nsec: int32(t%1000) * 1000000}
 }
 
 func Stat(path string, st *Stat_t) error {

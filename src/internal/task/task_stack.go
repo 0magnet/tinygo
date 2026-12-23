@@ -26,6 +26,13 @@ type state struct {
 	canaryPtr *uintptr
 
 	stack stackInfo
+
+	// stackEnd is the end of the stack. The last word of a heap stack holds
+	// the owner.
+	stackEnd uintptr
+
+	// running is set during Resume, when sp is stale.
+	running bool
 }
 
 // releaseRoots drops the stack, GC root and defer references of an exited task
@@ -45,9 +52,10 @@ func taskExit() {
 }
 
 // initialize the state and prepare to call the specified function with the specified argument bundle.
-func (s *state) initialize(fn uintptr, args unsafe.Pointer, stackSize uintptr) {
-	// Create a stack.
-	stack := allocStack(s, stackSize)
+func (s *state) initialize(t *Task, fn uintptr, args unsafe.Pointer, stackSize uintptr) {
+	// Create a stack. This sets stackEnd, and the owner before args is stored
+	// on the stack.
+	stack := allocStack(t, stackSize)
 
 	// Set up the stack canary, a random number that should be checked when
 	// switching from the task back to the scheduler. The stack canary pointer
@@ -60,7 +68,9 @@ func (s *state) initialize(fn uintptr, args unsafe.Pointer, stackSize uintptr) {
 	// are stored. They will be popped off the stack on the first stack switch
 	// to the goroutine, and will start running tinygo_startTask (this setup
 	// happens in archInit).
-	r := (*calleeSavedRegs)(unsafe.Add(stack, stackSize-unsafe.Sizeof(calleeSavedRegs{})))
+	// They sit below the owner word, aligned for any stack pointer.
+	top := (s.stackEnd - stackOwnerSize) &^ 15
+	r := (*calleeSavedRegs)(unsafe.Add(stack, top-uintptr(stack)-unsafe.Sizeof(calleeSavedRegs{})))
 
 	// Invoke architecture-specific initialization.
 	s.archInit(r, fn, args)
@@ -82,7 +92,7 @@ func start(fn uintptr, args unsafe.Pointer, stackSize uintptr) {
 	t := &Task{}
 	inheritSynctest(t)
 	addLiveTask(t)
-	t.state.initialize(fn, args, stackSize)
+	t.state.initialize(t, fn, args, stackSize)
 	linkTask(t)
 	scheduleTask(t)
 }

@@ -43,9 +43,13 @@ func PauseLocked() {
 // This may only be called from the scheduler.
 func (t *Task) Resume() {
 	t.WaitReason = WaitNone
+	t.state.running = true
 	t.gcData.swap()
 	t.state.resume()
 	t.gcData.swap()
+	// Safe because PauseLocked still holds the scheduler lock, so no other
+	// core can resume t yet.
+	t.state.running = false
 	if hasReleasableStack && t.Exited {
 		// The task has switched off its stack for good.
 		releaseStack(t)

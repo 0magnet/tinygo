@@ -31,9 +31,11 @@ func Pause() {
 func (t *Task) Resume() {
 	t.WaitReason = WaitNone
 	currentTask = t
+	t.state.running = true
 	t.gcData.swap()
 	t.state.resume()
 	t.gcData.swap()
+	t.state.running = false
 	currentTask = nil
 	t.releaseRoots()
 }

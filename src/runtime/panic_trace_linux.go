@@ -14,6 +14,11 @@ import (
 	"unsafe"
 )
 
+// int usleep(useconds_t usec);
+//
+//export usleep
+func usleep(usec uint32) int32
+
 const panicTraceDepth = 64
 
 type panicTrace struct {

@@ -6,7 +6,6 @@ package runtime
 //     https://golang.org/src/runtime/map.go
 
 import (
-	"internal/reflectlite"
 	"tinygo"
 	"unsafe"
 )
@@ -535,7 +534,7 @@ func hashmapDelete(m *hashmap, key unsafe.Pointer, hash uint32) {
 
 // Iterate over a hashmap.
 //
-//go:nobounds
+//go:nopanic index
 func hashmapNext(m *hashmap, it *hashmapIterator, key, value unsafe.Pointer) bool {
 	if m == nil || m.buckets == nil {
 		// From the spec: If the map is nil, the number of iterations is 0.
@@ -560,8 +559,10 @@ func hashmapNext(m *hashmap, it *hashmapIterator, key, value unsafe.Pointer) boo
 			return false
 		}
 
-		if it.bucketIndex >= 8 {
+		index := it.bucketIndex
+		if index >= 8 {
 			// end of bucket, move to the next in the chain
+			index = 0
 			it.bucketIndex = 0
 			it.bucket = it.bucket.next
 		}
@@ -577,20 +578,20 @@ func hashmapNext(m *hashmap, it *hashmapIterator, key, value unsafe.Pointer) boo
 			continue
 		}
 
-		if it.bucket.tophash[it.bucketIndex] == 0 {
+		if it.bucket.tophash[index] == 0 {
 			// slot is empty - move on
 			it.bucketIndex++
 			continue
 		}
 
 		// Found a key.
-		slotKey := hashmapSlotKey(m, it.bucket, it.bucketIndex)
+		slotKey := hashmapSlotKey(m, it.bucket, index)
 		memcpy(key, hashmapSlotKeyData(m, slotKey), m.keySize)
 
 		if it.buckets == m.buckets {
 			// Our view of the buckets is the same as the parent map.
 			// Just copy the value we have
-			slotValue := hashmapSlotValue(m, it.bucket, it.bucketIndex)
+			slotValue := hashmapSlotValue(m, it.bucket, index)
 			memcpy(value, hashmapSlotValueData(m, slotValue), m.valueSize)
 			it.bucketIndex++
 		} else {
@@ -757,14 +758,6 @@ func hashmapStringDelete(m *hashmap, key string) {
 }
 
 // Hashmap with interface keys (for everything else).
-
-// This is a method that is intentionally unexported in the reflect package. It
-// is identical to the Interface() method call, except it doesn't check whether
-// a field is exported and thus allows circumventing the type system.
-// The hash function needs it as it also needs to hash unexported struct fields.
-//
-//go:linkname valueInterfaceUnsafe internal/reflectlite.valueInterfaceUnsafe
-func valueInterfaceUnsafe(v reflectlite.Value) any
 
 func hashmapNopHash(ptr unsafe.Pointer, size uintptr, seed uintptr) uint32 {
 	return 0

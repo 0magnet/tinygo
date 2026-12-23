@@ -2,18 +2,30 @@
 
 package task
 
-import (
-	"internal/gclayout"
-	"unsafe"
-)
+import "unsafe"
 
 const hasReleasableStack = true
 
 // stackInfo is empty: the stack is a heap object found through canaryPtr.
 type stackInfo struct{}
 
-func allocStack(s *state, size uintptr) unsafe.Pointer {
-	return runtime_alloc(size, gclayout.Conservative.AsPtr())
+// stackOwnerSize is the space for the owner word at the end of a stack.
+const stackOwnerSize = ownerSize
+
+// stackTopReserve is the most that the owner word and the 16-byte alignment of
+// top take from the end of a stack. stackEnd is word-aligned, so that is
+// ownerSize plus at most 16-ownerSize bytes of padding.
+const stackTopReserve = 16
+
+// allocStack allocates the stack of t. The full requested size stays below the
+// initial sp, since the automatically computed sizes are exact.
+func allocStack(t *Task, size uintptr) unsafe.Pointer {
+	size = (size + ownerSize - 1) &^ (ownerSize - 1)
+	size = stackBodySize(size + stackTopReserve)
+	stack := runtime_alloc(size, stackLayout())
+	t.state.stackEnd = uintptr(stack) + size
+	setStackOwner(t)
+	return stack
 }
 
 func linkTask(t *Task) {}
