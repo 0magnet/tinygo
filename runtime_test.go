@@ -259,6 +259,7 @@ func TestPanicTrace(t *testing.T) {
 		{"goroutine", nil, []string{"[signal SIGSEGV: segmentation violation", "main.faultInGoroutine+", "main.main$1+"}},
 		{"main", nil, []string{"[signal SIGSEGV", "pc=", "main.faultInMain+", "main.main+"}},
 		{"defer", nil, []string{"[signal SIGSEGV", "main.faultInDefer+", "main.main$2+"}},
+		{"body", nil, []string{"[signal SIGSEGV", "main.main+"}},
 		{"nilcheck", nil, []string{"main.nilCheckInGoroutine+", "main.main$3+"}},
 		{"explicit", nil, []string{"panic: explicit panic here", "main.explicitPanic+", "main.main+"}},
 		{"all", []string{"TINYGO_PANIC_ALL=1"}, []string{"main.faultInMain+", "[chan receive]:", "main.blockedReceiver+"}},
@@ -279,7 +280,9 @@ func TestPanicTrace(t *testing.T) {
 				t.Fatal("failed to build binary:", err)
 			}
 			for _, tc := range cases {
-				cmd := exec.Command(result.Binary, tc.arg)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, result.Binary, tc.arg)
 				cmd.Env = append(os.Environ(), tc.env...)
 				out, err := cmd.CombinedOutput()
 				if err == nil {
@@ -293,7 +296,9 @@ func TestPanicTrace(t *testing.T) {
 				}
 			}
 
-			out, err := exec.Command(result.Binary, "recover").CombinedOutput()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, result.Binary, "recover").CombinedOutput()
 			if err != nil {
 				t.Fatalf("recover: %v:\n%s", err, out)
 			}

@@ -66,6 +66,10 @@ func main() {
 		}
 		time.Sleep(100 * time.Millisecond)
 		println(faultInMain())
+	case "body":
+		// The fault is not in a call, so there is nowhere to resume.
+		defer println("deferred")
+		println(*(*int)(unsafe.Pointer(faultAddr)))
 	case "recover":
 		for i := 0; i < 3; i++ {
 			func() {
