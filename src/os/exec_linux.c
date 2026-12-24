@@ -118,15 +118,18 @@ static int child(void *arg) {
     }
 
     // Move every source fd below its target out of the way first, so placing
-    // fd i cannot clobber a later source. As in Go's syscall/exec_linux.go.
+    // fd i cannot clobber a later source. The copies go above every source fd,
+    // as in Go's syscall/exec_linux.go.
     int n = a->nfds;
     int32_t *fd = a->fds;
     int nextfd = n;
     for (int i = 0; i < n; i++) {
+        if (fd[i] >= nextfd) {
+            nextfd = fd[i] + 1;
+        }
+    }
+    for (int i = 0; i < n; i++) {
         if (fd[i] >= 0 && fd[i] < i) {
-            if (nextfd == i) {
-                nextfd++;
-            }
             CHECK(syscall(SYS_dup3, fd[i], nextfd, O_CLOEXEC));
             fd[i] = nextfd;
             nextfd++;
