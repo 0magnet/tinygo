@@ -237,6 +237,12 @@ func LoadTarget(options *Options) (*TargetSpec, error) {
 		}
 		return nil, fmt.Errorf("-libc=%s is not supported for %s", options.Libc, target)
 	}
+	if err := checkStackSize(spec.DefaultStackSize); err != nil {
+		return nil, fmt.Errorf("invalid default-stack-size: %w", err)
+	}
+	if err := checkStackSize(options.StackSize); err != nil {
+		return nil, fmt.Errorf("invalid -stack-size: %w", err)
+	}
 	return spec, nil
 }
 

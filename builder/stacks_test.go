@@ -2,8 +2,10 @@ package builder
 
 import (
 	"debug/elf"
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,34 +68,40 @@ func main() {
 }
 `
 
+// buildSelfRecursiveProgram returns the path of the ELF file.
+func buildSelfRecursiveProgram(t *testing.T, targetName string) string {
+	t.Helper()
+	tmpdir := t.TempDir()
+	src := filepath.Join(tmpdir, "main.go")
+	if err := os.WriteFile(src, []byte(selfRecursiveProgram), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	options := compileopts.Options{
+		Target:                  targetName,
+		Opt:                     "z",
+		Debug:                   true,
+		Semaphore:               sema,
+		InterpTimeout:           60 * time.Second,
+		InterpMaxLoopIterations: interp.DefaultMaxInterpBlockEntries,
+	}
+	target, err := compileopts.LoadTarget(&options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &compileopts.Config{Options: &options, Target: target}
+	result, err := Build(src, filepath.Join(tmpdir, "main.elf"), tmpdir, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Executable
+}
+
 // A direct self-call has no relocation, see issue 7453.
 func TestStackSizeSelfRecursion(t *testing.T) {
 	for _, targetName := range []string{"pico", "pico2-w"} {
 		t.Run(targetName, func(t *testing.T) {
 			t.Parallel()
-			tmpdir := t.TempDir()
-			src := filepath.Join(tmpdir, "main.go")
-			if err := os.WriteFile(src, []byte(selfRecursiveProgram), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			options := compileopts.Options{
-				Target:                  targetName,
-				Opt:                     "z",
-				Debug:                   true,
-				Semaphore:               sema,
-				InterpTimeout:           60 * time.Second,
-				InterpMaxLoopIterations: interp.DefaultMaxInterpBlockEntries,
-			}
-			target, err := compileopts.LoadTarget(&options)
-			if err != nil {
-				t.Fatal(err)
-			}
-			config := &compileopts.Config{Options: &options, Target: target}
-			result, err := Build(src, filepath.Join(tmpdir, "main.elf"), tmpdir, config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f, err := elf.Open(result.Executable)
+			f, err := elf.Open(buildSelfRecursiveProgram(t, targetName))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,5 +118,27 @@ func TestStackSizeSelfRecursion(t *testing.T) {
 				t.Errorf("got %s at %s, want recursive at main.recurse", sizeType, failedAt)
 			}
 		})
+	}
+}
+
+func TestModifyStackSizesAlignment(t *testing.T) {
+	t.Parallel()
+	executable := buildSelfRecursiveProgram(t, "pico")
+	data, _, err := getElfSectionData(executable, ".tinygo_stacksizes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loads := slices.Repeat([]string{"f"}, len(data)/4)
+	sizes := map[string]functionStackSize{"f": {stackSize: 400, stackSizeType: stacksize.Bounded}}
+	if err := modifyStackSizes(executable, loads, sizes); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err = getElfSectionData(executable, ".tinygo_stacksizes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 400 plus 40 bytes of overhead, rounded up.
+	if got := binary.LittleEndian.Uint32(data); got != 448 {
+		t.Errorf("automatic stack size = %d, want 448", got)
 	}
 }

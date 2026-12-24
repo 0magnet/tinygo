@@ -10,6 +10,11 @@ import (
 
 const deviceName = renesas.Device
 
+// CPUFrequency returns ICLK in hertz.
+//
+//go:linkname CPUFrequency runtime.cpuFrequency
+func CPUFrequency() uint32
+
 // P0_00 through P5_15 identify the RA4M1 port pins.
 const (
 	P0_00 Pin = 0
@@ -292,4 +297,16 @@ func configureGPIO(p Pin, mode uint32) {
 		renesas.PFS_P000PFS_PCR_Msk |
 		renesas.PFS_P000PFS_PDR_Msk)
 	reg.ReplaceBits(mode, modeMask, 0)
+}
+
+// Clear any IELSR slot linked to an event in [first, last] so an event is not
+// linked twice (R01UH0887 section 13.4.2).
+func unlinkICUEvent(first, last uint32) {
+	slots := (*[32]volatile.Register32)(unsafe.Pointer(&renesas.ICU.IELSR0))
+	for i := range slots {
+		ev := slots[i].Get() & renesas.ICU_IELSR_IELS_Msk
+		if ev >= first && ev <= last {
+			slots[i].Set(0)
+		}
+	}
 }

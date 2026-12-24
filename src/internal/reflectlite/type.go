@@ -1770,7 +1770,7 @@ func (t *RawType) Key() Type {
 
 // OverflowComplex reports whether the complex128 x cannot be represented by type t.
 // It panics if t's Kind is not Complex64 or Complex128.
-func (t RawType) OverflowComplex(x complex128) bool {
+func (t *RawType) OverflowComplex(x complex128) bool {
 	k := t.Kind()
 	switch k {
 	case Complex64:
@@ -1783,7 +1783,7 @@ func (t RawType) OverflowComplex(x complex128) bool {
 
 // OverflowFloat reports whether the float64 x cannot be represented by type t.
 // It panics if t's Kind is not Float32 or Float64.
-func (t RawType) OverflowFloat(x float64) bool {
+func (t *RawType) OverflowFloat(x float64) bool {
 	k := t.Kind()
 	switch k {
 	case Float32:
@@ -1796,7 +1796,7 @@ func (t RawType) OverflowFloat(x float64) bool {
 
 // OverflowInt reports whether the int64 x cannot be represented by type t.
 // It panics if t's Kind is not Int, Int8, Int16, Int32, or Int64.
-func (t RawType) OverflowInt(x int64) bool {
+func (t *RawType) OverflowInt(x int64) bool {
 	k := t.Kind()
 	switch k {
 	case Int, Int8, Int16, Int32, Int64:
@@ -1809,7 +1809,7 @@ func (t RawType) OverflowInt(x int64) bool {
 
 // OverflowUint reports whether the uint64 x cannot be represented by type t.
 // It panics if t's Kind is not Uint, Uintptr, Uint8, Uint16, Uint32, or Uint64.
-func (t RawType) OverflowUint(x uint64) bool {
+func (t *RawType) OverflowUint(x uint64) bool {
 	k := t.Kind()
 	switch k {
 	case Uint, Uintptr, Uint8, Uint16, Uint32, Uint64:

@@ -1843,6 +1843,9 @@ func modifyStackSizes(executable string, stackSizeLoads []string, stackSizes map
 				// determined, stack overflow checking is still important as the
 				// stack size cannot be determined for all goroutines.
 				stackSize += 8
+
+				// Round up to the alignment that LoadTarget requires.
+				stackSize = (stackSize + 15) &^ 15
 			default:
 				return fmt.Errorf("unknown architecture: %s", fileHeader.Machine.String())
 			}
