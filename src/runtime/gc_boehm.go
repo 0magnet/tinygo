@@ -398,7 +398,7 @@ func boehmInvokeFinalizers() bool {
 
 func finalizerPressureGC() bool {
 	gcLock.Lock()
-	trigger := finalizerGCTrigger(numFinalizers)
+	trigger := finalizerGCTrigger(numFinalizers, 0)
 	if trigger == 0 || finalizersSinceGC < trigger {
 		gcLock.Unlock()
 		return false

@@ -508,7 +508,7 @@ func dequeueFinalizer() (*finalizerEntry, unsafe.Pointer) {
 // finalizerPressureGC runs a GC when registrations indicate external memory pressure.
 // It wakes the finalizer runner when the GC queues work.
 func finalizerPressureGC() bool {
-	trigger := finalizerGCTrigger(numFinalizers + numCleanups)
+	trigger := finalizerGCTrigger(numFinalizers+numCleanups, heapEnd-heapStart)
 	if trigger == 0 || finalizersSinceGC < trigger {
 		return false
 	}
